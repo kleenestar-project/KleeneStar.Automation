@@ -14,7 +14,7 @@ namespace KleeneStar.Automation.WebAutomation
     /// never stacks workers on the same host; several hosts share the queue through its leases.
     /// A tick that fails is logged and the next one tries again - the queue is in the database,
     /// so nothing is lost between them. The worker lives as long as the plugin and is stopped
-    /// with it. The core's own background work (approvals overdue, value catalogs, recursive
+    /// with it. The core's own background work (approvals overdue, recursive
     /// operations, backups) is the core's <c>BackgroundWorker</c>.
     /// </remarks>
     public sealed class AutomationWorker : IDisposable

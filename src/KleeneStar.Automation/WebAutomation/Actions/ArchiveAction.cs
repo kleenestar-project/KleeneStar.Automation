@@ -44,7 +44,7 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 return;
             }
 
-            if (days > 0 && (!PlanningManager.IsDone(@object) || @object.Updated > DateTime.UtcNow.AddDays(-days)))
+            if (days > 0 && (ObjectProgressManager.OwnProgress(@object) < 100 || @object.Updated > DateTime.UtcNow.AddDays(-days)))
             {
                 return;
             }
