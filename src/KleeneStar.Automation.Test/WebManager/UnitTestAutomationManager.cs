@@ -132,6 +132,93 @@ namespace KleeneStar.Automation.Test.WebManager
         }
 
         /// <summary>
+        /// Checks the current scope before a queued job writes to an object that changed class.
+        /// </summary>
+        /// <param name="moveWorkspace">Whether the object also moved to a different workspace.</param>
+        /// <param name="limitClass">Whether the rule applies only to the original class.</param>
+        /// <param name="expected">The expected final state of the job.</param>
+        [Theory]
+        [InlineData(true, false, AutomationJobState.Skipped)]
+        [InlineData(false, true, AutomationJobState.Skipped)]
+        [InlineData(false, false, AutomationJobState.Succeeded)]
+        public void ProcessDue_ChecksCurrentScope(bool moveWorkspace, bool limitClass, AutomationJobState expected)
+        {
+            // arrange
+            var database = nameof(ProcessDue_ChecksCurrentScope) + moveWorkspace + limitClass;
+            Seed(database);
+            var objectId = Object(database, ClassId, "Outage");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "assign agent", classId: limitClass ? ClassId : null);
+            var manager = AutomationHub.AutomationManager;
+            manager.Raise(new AutomationEvent { Trigger = rule.Trigger, ObjectId = objectId, Occurrence = "commit:scope" });
+
+            using (var db = AutomationHubFixture.CreateDbContext(database))
+            {
+                var entity = db.Objects.Single(x => x.Id == objectId);
+                entity.ClassId = OtherClassId;
+                if (moveWorkspace)
+                {
+                    var workspace = new Workspace { Id = Guid.NewGuid(), Key = "TEAM", Name = "Team" };
+                    db.Workspaces.Add(workspace);
+                    var target = new Class { Id = Guid.NewGuid(), Name = "Task", WorkspaceId = workspace.Id };
+                    db.Classes.Add(target);
+                    entity.WorkspaceId = workspace.Id;
+                    entity.ClassId = target.Id;
+                    entity.Key = "TEAM-1";
+                }
+
+                db.SaveChanges();
+            }
+
+            // act
+            manager.ProcessDue();
+
+            // validation
+            var job = Assert.Single(JobsOf(rule));
+            Assert.Equal(expected, job.State);
+            Assert.Equal(expected == AutomationJobState.Succeeded ? 1 : 0, job.CompletedActions);
+            Assert.Equal(expected == AutomationJobState.Succeeded ? AgentId : (Guid?)null, CoreHub.ObjectManager.GetObject(objectId).AssigneeId);
+        }
+
+        /// <summary>
+        /// Checks that a class change during an action stops the remaining actions of a scoped rule.
+        /// </summary>
+        [Fact]
+        public void ProcessDue_RechecksScopeBetweenActions()
+        {
+            // arrange
+            var database = nameof(ProcessDue_RechecksScopeBetweenActions);
+            Seed(database);
+            AutomationHub.AutomationActionManager.Register(new ProbeAction());
+            var objectId = Object(database, ClassId, "Outage");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "test.probe\nassign agent", classId: ClassId);
+            var manager = AutomationHub.AutomationManager;
+            manager.Raise(new AutomationEvent { Trigger = rule.Trigger, ObjectId = objectId, Occurrence = "commit:reclassify" });
+            ProbeAction.OnExecute = context =>
+            {
+                using var db = AutomationHubFixture.CreateDbContext(database);
+                db.Objects.Single(x => x.Id == context.Object.Id).ClassId = OtherClassId;
+                db.SaveChanges();
+            };
+
+            // act
+            try
+            {
+                manager.ProcessDue();
+            }
+            finally
+            {
+                ProbeAction.OnExecute = null;
+            }
+
+            // validation
+            var job = Assert.Single(JobsOf(rule));
+            Assert.Equal(AutomationJobState.Skipped, job.State);
+            Assert.Equal(1, job.CompletedActions);
+            Assert.Null(job.LockedBy);
+            Assert.Null(CoreHub.ObjectManager.GetObject(objectId).AssigneeId);
+        }
+
+        /// <summary>
         /// The queue runs a job's script line by line and records the progress.
         /// </summary>
         [Fact]
