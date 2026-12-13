@@ -66,6 +66,7 @@ namespace KleeneStar.Automation.WWW.Automation._workspacekey_
 
             var form = new ControlModalForm("automation-rule-delete-form")
             {
+                Icon = _ => new IconTrash(),
                 Uri = _ => CoreHub.GetUri<global::KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_.Delete>()?.BindParameters(keyParameter),
                 RedirectUri = _ => CoreHub.GetUri<Index>()?.BindParameters(keyParameter)
             };

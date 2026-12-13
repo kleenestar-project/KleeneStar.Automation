@@ -71,6 +71,7 @@ namespace KleeneStar.Automation.WWW.Automation._workspacekey_
 
             var form = new ControlModalForm("automation-job-retry-form")
             {
+                Icon = _ => new IconRotate(),
                 Uri = _ => CoreHub.GetUri<global::KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_.Jobs>()?.BindParameters(keyParameter),
                 RedirectUri = _ => CoreHub.GetUri<Index>()?.BindParameters(keyParameter)
             };

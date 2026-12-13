@@ -146,6 +146,7 @@ namespace KleeneStar.Automation.WWW.Automation._workspacekey_
             var overview = CoreHub.GetUri<Index>()?.BindParameters(keyParameter);
             var form = new ControlModalForm("automation-rule-form")
             {
+                Icon = _ => rule is null ? new IconPlus() : new IconPen(),
                 Uri = _ => CoreHub.GetUri<global::KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_.Index>()?.BindParameters(keyParameter),
                 RedirectUri = _ => overview
             };
