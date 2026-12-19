@@ -255,9 +255,8 @@ namespace KleeneStar.Automation.WebManager
 
             foreach (var rule in ModelHub.GetAutomationRules(@object.WorkspaceId))
             {
-                if (rule.State != AutomationRuleState.Active
+                if (!AppliesTo(rule, @object)
                     || !string.Equals(rule.Trigger, @event.Trigger, StringComparison.OrdinalIgnoreCase)
-                    || (rule.ClassId is Guid classId && classId != @object.ClassId)
                     || rule.Id == cause?.RuleId
                     || (!IsInterval(rule) && !AutomationTriggerManager.Matches(rule.TriggerParameter, @event.Subjects))
                     || !Holds(rule, @object))
@@ -544,6 +543,20 @@ namespace KleeneStar.Automation.WebManager
         }
 
         /// <summary>
+        /// Checks whether an active rule covers the object's current workspace and class.
+        /// </summary>
+        /// <param name="rule">The rule selected for the event or job.</param>
+        /// <param name="object">The current object, or <see langword="null"/> if it was removed.</param>
+        /// <returns>True when the rule can act on the object.</returns>
+        private static bool AppliesTo(AutomationRule rule, ObjectEntity @object)
+        {
+            return rule?.State == AutomationRuleState.Active
+                && @object is not null
+                && rule.WorkspaceId == @object.WorkspaceId
+                && (rule.ClassId is null || rule.ClassId == @object.ClassId);
+        }
+
+        /// <summary>
         /// Runs one claimed job.
         /// </summary>
         /// <param name="job">The job.</param>
@@ -557,7 +570,7 @@ namespace KleeneStar.Automation.WebManager
                 @object = CoreHub.ObjectManager.GetObject(job.ObjectId);
             }
 
-            if (rule is null || rule.State != AutomationRuleState.Active || @object is null)
+            if (!AppliesTo(rule, @object))
             {
                 Finish(job, AutomationJobState.Skipped, null, _worker);
                 return;
@@ -636,10 +649,13 @@ namespace KleeneStar.Automation.WebManager
                     var action = AutomationHub.AutomationActionManager.Get(line.Key)
                         ?? throw new InvalidOperationException($"Line {line.Number}: unknown action '{line.Key}'.");
 
-                    // every action works on the object as the previous one left it
-                    using (CoreHub.SecurityLevelManager?.BeginUnrestricted())
+                    // current scope after any move or removal since the previous action
+                    @object = CoreHub.ObjectManager.GetObject(job.ObjectId);
+                    if (!AppliesTo(rule, @object))
                     {
-                        @object = CoreHub.ObjectManager.GetObject(job.ObjectId) ?? @object;
+                        heartbeat.Change(Timeout.Infinite, Timeout.Infinite);
+                        Finish(job, AutomationJobState.Skipped, null, _worker);
+                        return;
                     }
 
                     action.Execute(new AutomationActionContext

@@ -71,6 +71,8 @@ Blank lines and lines starting with `#` are ignored. A rule is **validated in fu
 
 Jobs run **as the system** (unrestricted - a rule acts on every object of its scope), with the writes **attributed** to the rule's identity (`BeginIdentity`), recorded in the audit log with origin `Automation`, and without toasts.
 
+**Scope during execution.** The worker checks the object's current workspace and class against the rule when it claims a job and before each action. If the object disappears or leaves the rule's scope, the worker marks the job as `Skipped` and preserves the count of completed actions. A rule covering the whole workspace still applies after a class change within that workspace. The WQL condition remains an event time check.
+
 **Scale.** A scheduler walks the objects of a rule's scope once per interval: the rule's condition is compiled once per version of the rule, and the scheduler queues the jobs of its own rule directly - another scheduled rule runs on its own interval. The load test (`UnitTestAutomationLoad` in `KleeneStar.Automation.Test`, `KLEENESTAR_LOAD=1`, on a migrated SQLite file) holds these paths to budgets at 60,000 objects - a year of a busy service desk. Measured (2026-10-23, developer machine): seeding 13 s, a scheduler pass over all objects 1.1 s, 2,000 events raised 6 s (3 ms each), the 2,060 resulting jobs worked off in 44 s (21 ms each, a comment written per job). The export took 2.4 s in the core's `UnitTestLoad`.
 
 **Loops.** What a rule does raises events of its own. An event raised while a job runs belongs to it: it never triggers the same rule again, and a chain of rules reacting to each other's consequences stops after 3 links (`MaxDepth`).
