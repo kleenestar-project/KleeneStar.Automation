@@ -77,6 +77,7 @@ namespace KleeneStar.Automation.Test
 
             Plugin(typeof(AutomationTriggerManager), "_automationTriggerManager");
             Plugin(typeof(AutomationActionManager), "_automationActionManager");
+            Plugin(typeof(AutomationCollectionManager), "_automationCollectionManager");
 
             Plugin(typeof(AutomationManager), "_automationManager");
         }

@@ -32,7 +32,11 @@ namespace KleeneStar.Automation.WebFragment
             Icon = _ => new IconBolt();
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns the address the entry leads to, bound to the menu's workspace.
+        /// </summary>
+        /// <param name="renderContext">The render context.</param>
+        /// <returns>The address, or <see langword="null"/> to hide the entry.</returns>
         protected override IUri Destination(IRenderControlContext renderContext)
         {
             return UriOf<global::KleeneStar.Automation.WWW.Automation._workspacekey_.Index>(renderContext);

@@ -1,4 +1,6 @@
 ﻿using KleeneStar.Automation.WebManager;
+using WebExpress.WebCore.WebIcon;
+using WebExpress.WebUI.WebIcon;
 
 namespace KleeneStar.Automation.WebAutomation.Triggers
 {
@@ -12,19 +14,35 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
     /// <param name="label">The i18n key of the label.</param>
     /// <param name="parameter">The i18n key describing the parameter, or <see langword="null"/>.</param>
     /// <param name="scheduled">Whether the scheduler evaluates the trigger.</param>
-    public abstract class AutomationTrigger(string key, string label, string parameter, bool scheduled = false) : IAutomationTrigger
+    /// <param name="icon">The icon of the rule editor, or <see langword="null"/>.</param>
+    public abstract class AutomationTrigger(string key, string label, string parameter, bool scheduled = false, IIcon icon = null) : IAutomationTrigger
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key the rule stores, e.g. <c>transition.executed</c>.
+        /// </summary>
         public string Key => key;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the trigger's label.
+        /// </summary>
         public string Label => label;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key describing what the trigger parameter means, or <see langword="null"/>
+        /// for a trigger that takes none.
+        /// </summary>
         public string Parameter => parameter;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets a value indicating whether the trigger is evaluated by the scheduler rather than
+        /// raised by an event.
+        /// </summary>
         public bool Scheduled => scheduled;
+
+        /// <summary>
+        /// Gets the icon the rule editor shows the trigger with.
+        /// </summary>
+        public IIcon Icon => icon;
     }
 
     /// <summary>
@@ -36,7 +54,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public ObjectCreatedTrigger()
-            : base(AutomationTriggerManager.ObjectCreated, "kleenestar.automation:automation.trigger.object.created", null)
+            : base(AutomationTriggerManager.ObjectCreated, "kleenestar.automation:automation.trigger.object.created", null, icon: new IconPlus())
         {
         }
     }
@@ -50,7 +68,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public ObjectUpdatedTrigger()
-            : base(AutomationTriggerManager.ObjectUpdated, "kleenestar.automation:automation.trigger.object.updated", "kleenestar.automation:automation.trigger.object.updated.parameter")
+            : base(AutomationTriggerManager.ObjectUpdated, "kleenestar.automation:automation.trigger.object.updated", "kleenestar.automation:automation.trigger.object.updated.parameter", icon: new IconPen())
         {
         }
     }
@@ -64,7 +82,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public TransitionExecutedTrigger()
-            : base(AutomationTriggerManager.TransitionExecuted, "kleenestar.automation:automation.trigger.transition.executed", "kleenestar.automation:automation.trigger.transition.executed.parameter")
+            : base(AutomationTriggerManager.TransitionExecuted, "kleenestar.automation:automation.trigger.transition.executed", "kleenestar.automation:automation.trigger.transition.executed.parameter", icon: new IconRightLeft())
         {
         }
     }
@@ -78,7 +96,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public CommentAddedTrigger()
-            : base(AutomationTriggerManager.CommentAdded, "kleenestar.automation:automation.trigger.comment.added", "kleenestar.automation:automation.trigger.comment.added.parameter")
+            : base(AutomationTriggerManager.CommentAdded, "kleenestar.automation:automation.trigger.comment.added", "kleenestar.automation:automation.trigger.comment.added.parameter", icon: new IconComment())
         {
         }
     }
@@ -92,7 +110,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public SlaAtRiskTrigger()
-            : base(AutomationTriggerManager.SlaAtRisk, "kleenestar.automation:automation.trigger.sla.atrisk", "kleenestar.automation:automation.trigger.sla.atrisk.parameter", scheduled: true)
+            : base(AutomationTriggerManager.SlaAtRisk, "kleenestar.automation:automation.trigger.sla.atrisk", "kleenestar.automation:automation.trigger.sla.atrisk.parameter", scheduled: true, icon: new IconHourglassHalf())
         {
         }
     }
@@ -106,7 +124,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public SlaBreachedTrigger()
-            : base(AutomationTriggerManager.SlaBreached, "kleenestar.automation:automation.trigger.sla.breached", "kleenestar.automation:automation.trigger.sla.breached.parameter", scheduled: true)
+            : base(AutomationTriggerManager.SlaBreached, "kleenestar.automation:automation.trigger.sla.breached", "kleenestar.automation:automation.trigger.sla.breached.parameter", scheduled: true, icon: new IconTriangleExclamation())
         {
         }
     }
@@ -120,7 +138,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public ApprovalRequestedTrigger()
-            : base(AutomationTriggerManager.ApprovalRequested, "kleenestar.automation:automation.trigger.approval.requested", "kleenestar.automation:automation.trigger.approval.requested.parameter")
+            : base(AutomationTriggerManager.ApprovalRequested, "kleenestar.automation:automation.trigger.approval.requested", "kleenestar.automation:automation.trigger.approval.requested.parameter", icon: new IconStamp())
         {
         }
     }
@@ -134,7 +152,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public ApprovalCompletedTrigger()
-            : base(AutomationTriggerManager.ApprovalCompleted, "kleenestar.automation:automation.trigger.approval.completed", "kleenestar.automation:automation.trigger.approval.completed.parameter")
+            : base(AutomationTriggerManager.ApprovalCompleted, "kleenestar.automation:automation.trigger.approval.completed", "kleenestar.automation:automation.trigger.approval.completed.parameter", icon: new IconGavel())
         {
         }
     }
@@ -148,7 +166,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public ApprovalOverdueTrigger()
-            : base(AutomationTriggerManager.ApprovalOverdue, "kleenestar.automation:automation.trigger.approval.overdue", "kleenestar.automation:automation.trigger.approval.overdue.parameter")
+            : base(AutomationTriggerManager.ApprovalOverdue, "kleenestar.automation:automation.trigger.approval.overdue", "kleenestar.automation:automation.trigger.approval.overdue.parameter", icon: new IconClock())
         {
         }
     }
@@ -162,7 +180,7 @@ namespace KleeneStar.Automation.WebAutomation.Triggers
         /// Initializes a new instance of the class.
         /// </summary>
         public ScheduleTrigger()
-            : base(AutomationTriggerManager.Schedule, "kleenestar.automation:automation.trigger.schedule", "kleenestar.automation:automation.trigger.schedule.parameter", scheduled: true)
+            : base(AutomationTriggerManager.Schedule, "kleenestar.automation:automation.trigger.schedule", "kleenestar.automation:automation.trigger.schedule.parameter", scheduled: true, icon: new IconCalendarCheck())
         {
         }
     }

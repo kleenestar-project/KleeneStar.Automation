@@ -1,4 +1,5 @@
 using KleeneStar.Automation.WebAutomation;
+using KleeneStar.Automation.WebAutomation.Flow;
 using KleeneStar.Core;
 using KleeneStar.Core.WebManager;
 using KleeneStar.Core.WebQuickfilter;
@@ -10,6 +11,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading;
 using WebExpress.WebCore;
 using WebExpress.WebCore.WebComponent;
@@ -38,9 +40,10 @@ namespace KleeneStar.Automation.WebManager
     /// safe for several replicas sharing a database.
     /// </para>
     /// <para>
-    /// <b>Run.</b> A job runs its rule's script line by line as the system - unrestricted, the
-    /// writes attributed to the rule's identity, recorded with the automation origin - and
-    /// records each finished line, so a resumed job continues after the last one. A failure is
+    /// <b>Run.</b> A job runs its rule's flow (<see cref="AutomationFlow"/>) as the system -
+    /// unrestricted, the writes attributed to the rule's identity, recorded with the automation
+    /// origin - and journals every decision and finished action, so a resumed job replays what
+    /// was decided and continues after the last action done. A failure is
     /// retried with a growing delay (30 s, 2 min, 8 min, 32 min); after <see cref="MaxAttempts"/>
     /// the job waits as <see cref="AutomationJobState.Failed"/> with its error until somebody
     /// retries it by hand.
@@ -49,6 +52,11 @@ namespace KleeneStar.Automation.WebManager
     /// <b>Loops.</b> What a rule does raises events of its own, and a rule reacting to them could
     /// run forever. An event raised while a job runs is attributed to it: it does not trigger the
     /// same rule again, and the chain stops after <see cref="MaxDepth"/> links.
+    /// </para>
+    /// <para>
+    /// <b>Inheritance.</b> The rules acting in a workspace are its own and those it inherits from
+    /// its bases (<see cref="AutomationInheritance"/>); a job is listed in the workspace it acted
+    /// in as well as in its rule's.
     /// </para>
     /// </remarks>
     public sealed class AutomationManager : IAutomationManager
@@ -95,16 +103,29 @@ namespace KleeneStar.Automation.WebManager
         private readonly object _gate = new();
         private bool _connected;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// An event that fires when a rule is added.
+        /// </summary>
         public event EventHandler<AutomationRule> RuleAdded;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// An event that fires when a rule is changed.
+        /// </summary>
         public event EventHandler<AutomationRule> RuleUpdated;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// An event that fires when a rule is removed.
+        /// </summary>
         public event EventHandler<AutomationRule> RuleRemoved;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// An event that fires when a rule was started by hand.
+        /// </summary>
+        public event EventHandler<AutomationRule> RuleStarted;
+
+        /// <summary>
+        /// An event that fires when a job used its last attempt and waits to be run by hand.
+        /// </summary>
         public event EventHandler<AutomationJob> JobFailed;
 
         /// <summary>
@@ -119,19 +140,32 @@ namespace KleeneStar.Automation.WebManager
             _httpServerContext = httpServerContext;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns the rules of a workspace, or of the installation.
+        /// </summary>
+        /// <param name="workspaceId">The workspace, or <see langword="null"/> for every rule.</param>
+        /// <returns>The rules.</returns>
         public IReadOnlyList<AutomationRule> GetRules(Guid? workspaceId)
         {
             return ModelHub.GetAutomationRules(workspaceId);
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns a rule.
+        /// </summary>
+        /// <param name="ruleId">The rule.</param>
+        /// <returns>The rule, or <see langword="null"/>.</returns>
         public AutomationRule GetRule(Guid ruleId)
         {
             return ModelHub.GetAutomationRule(ruleId);
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns what keeps a rule from being saved: the trigger, the condition and every line
+        /// of the script are checked against the catalogs and the rule's class.
+        /// </summary>
+        /// <param name="rule">The rule.</param>
+        /// <returns>The problems; empty when the rule may be saved.</returns>
         public IReadOnlyList<string> Validate(AutomationRule rule)
         {
             var problems = new List<string>();
@@ -164,19 +198,24 @@ namespace KleeneStar.Automation.WebManager
                 problems.Add($"The condition is not valid WQL: {error}");
             }
 
-            var @class = rule.ClassId is Guid classId ? CoreHub.ClassManager.GetClass(classId) : null;
+            // the steps are checked against each of the rule's classes, or against none for all
+            var classes = (rule.ClassIds ?? []).Select(classId => CoreHub.ClassManager.GetClass(classId)).Where(x => x is not null).ToList();
 
-            if (rule.ClassId is not null && (@class is null || @class.WorkspaceId != rule.WorkspaceId))
-            {
-                problems.Add("The class does not belong to the rule's workspace.");
-            }
-
-            problems.AddRange(AutomationScript.Validate(rule.Actions, @class, rule.WorkspaceId));
+            // the class may be one the workspace inherits, and an override must name a rule the
+            // workspace inherits and may replace
+            problems.AddRange(AutomationInheritance.Check(rule));
+            problems.AddRange(classes.Count == 0
+                ? AutomationFlow.Validate(rule.Actions, null, rule.WorkspaceId)
+                : classes.SelectMany(@class => AutomationFlow.Validate(rule.Actions, @class, rule.WorkspaceId)).Distinct());
 
             return problems;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Adds a rule.
+        /// </summary>
+        /// <param name="rule">The rule, valid.</param>
+        /// <returns>The manager.</returns>
         public IAutomationManager AddRule(AutomationRule rule)
         {
             Require(rule);
@@ -192,7 +231,11 @@ namespace KleeneStar.Automation.WebManager
             return this;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Writes the changes of a rule.
+        /// </summary>
+        /// <param name="rule">The rule, valid.</param>
+        /// <returns>The manager.</returns>
         public IAutomationManager UpdateRule(AutomationRule rule)
         {
             Require(rule);
@@ -206,7 +249,11 @@ namespace KleeneStar.Automation.WebManager
             return this;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Removes a rule and its jobs.
+        /// </summary>
+        /// <param name="ruleId">The rule.</param>
+        /// <returns>The manager.</returns>
         public IAutomationManager RemoveRule(Guid ruleId)
         {
             var rule = ModelHub.GetAutomationRule(ruleId);
@@ -222,7 +269,11 @@ namespace KleeneStar.Automation.WebManager
             return this;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Queues a job for every active rule the event satisfies.
+        /// </summary>
+        /// <param name="event">The event.</param>
+        /// <returns>How many jobs were queued; an occurrence delivered before queues none.</returns>
         public int Raise(AutomationEvent @event)
         {
             if (@event is null || string.IsNullOrWhiteSpace(@event.Trigger) || string.IsNullOrWhiteSpace(@event.Occurrence))
@@ -252,10 +303,13 @@ namespace KleeneStar.Automation.WebManager
             }
 
             var queued = 0;
+            var snapshot = AutomationEventSnapshot.Write(@event);
 
-            foreach (var rule in ModelHub.GetAutomationRules(@object.WorkspaceId))
+            // the workspace's own rules and those it inherits, without the ones an override
+            // replaces
+            foreach (var rule in AutomationInheritance.Effective(CoreHub.WorkspaceManager.GetWorkspace(@object.WorkspaceId)))
             {
-                if (!AppliesTo(rule, @object)
+                if (!IsActiveFor(rule, @object)
                     || !string.Equals(rule.Trigger, @event.Trigger, StringComparison.OrdinalIgnoreCase)
                     || rule.Id == cause?.RuleId
                     || (!IsInterval(rule) && !AutomationTriggerManager.Matches(rule.TriggerParameter, @event.Subjects))
@@ -264,7 +318,7 @@ namespace KleeneStar.Automation.WebManager
                     continue;
                 }
 
-                queued += Enqueue(rule, @object.Id, @event.Trigger, @event.Occurrence, depth);
+                queued += Enqueue(rule, @object, @event.Trigger, @event.Occurrence, depth, snapshot);
             }
 
             return queued;
@@ -274,18 +328,36 @@ namespace KleeneStar.Automation.WebManager
         /// Queues the job of one rule for one object, unless the occurrence was queued before.
         /// </summary>
         /// <param name="rule">The rule.</param>
-        /// <param name="objectId">The object.</param>
+        /// <param name="object">The object.</param>
         /// <param name="trigger">The trigger.</param>
         /// <param name="occurrence">The occurrence.</param>
         /// <param name="depth">The depth of the chain the job belongs to.</param>
+        /// <param name="snapshot">The event as JSON, or <see langword="null"/> for one that carries nothing.</param>
         /// <returns>1 when queued, 0 when it was queued before.</returns>
-        private static int Enqueue(AutomationRule rule, Guid objectId, string trigger, string occurrence, int depth)
+        private static int Enqueue(AutomationRule rule, ObjectEntity @object, string trigger, string occurrence, int depth, string snapshot)
         {
-            var job = new AutomationJob
+            return ModelHub.TryEnqueueAutomationJob(CreateJob(rule, @object, trigger, occurrence, depth, snapshot)) ? 1 : 0;
+        }
+
+        /// <summary>
+        /// Returns the pending job of one rule for one object.
+        /// </summary>
+        /// <param name="rule">The rule.</param>
+        /// <param name="object">The object.</param>
+        /// <param name="trigger">The trigger.</param>
+        /// <param name="occurrence">The occurrence.</param>
+        /// <param name="depth">The depth of the chain the job belongs to.</param>
+        /// <param name="snapshot">The event as JSON, or <see langword="null"/> for one that carries nothing.</param>
+        /// <returns>The job, not stored yet.</returns>
+        private static AutomationJob CreateJob(AutomationRule rule, ObjectEntity @object, string trigger, string occurrence, int depth, string snapshot)
+        {
+            return new AutomationJob
             {
                 Id = Guid.NewGuid(),
                 RuleId = rule.Id,
-                ObjectId = objectId,
+                ObjectId = @object.Id,
+                WorkspaceId = @object.WorkspaceId,
+                Event = snapshot ?? AutomationEventSnapshot.Write(new AutomationEvent { Trigger = trigger, ObjectId = @object.Id, Occurrence = occurrence }),
                 Trigger = trigger,
                 Deduplication = Truncate($"{rule.Id:N}:{occurrence}", 256),
                 Depth = depth,
@@ -298,11 +370,13 @@ namespace KleeneStar.Automation.WebManager
                 Created = DateTime.UtcNow,
                 Updated = DateTime.UtcNow
             };
-
-            return ModelHub.TryEnqueueAutomationJob(job) ? 1 : 0;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Runs the jobs that are due.
+        /// </summary>
+        /// <param name="limit">How many jobs to run at most.</param>
+        /// <returns>How many jobs were run.</returns>
         public int ProcessDue(int limit = 20)
         {
             var run = 0;
@@ -326,7 +400,11 @@ namespace KleeneStar.Automation.WebManager
             return run;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Evaluates the scheduled rules whose time has come.
+        /// </summary>
+        /// <param name="now">The current time.</param>
+        /// <returns>How many jobs were queued.</returns>
         public int RunSchedules(DateTime now)
         {
             var queued = 0;
@@ -342,8 +420,7 @@ namespace KleeneStar.Automation.WebManager
 
                 try
                 {
-                    queued += string.Equals(trigger.Key, AutomationTriggerManager.SlaBreached, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(trigger.Key, AutomationTriggerManager.SlaAtRisk, StringComparison.OrdinalIgnoreCase)
+                    queued += IsSla(rule)
                         ? ScheduleSla(rule, now)
                         : ScheduleInterval(rule, now);
                 }
@@ -359,7 +436,86 @@ namespace KleeneStar.Automation.WebManager
             return queued;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns how many objects a start by hand would run a rule for.
+        /// </summary>
+        /// <param name="ruleId">The rule.</param>
+        /// <param name="workspaceId">The workspace it is started from.</param>
+        /// <returns>The number of objects; 0 for a rule that does not act in the workspace.</returns>
+        public int CountStart(Guid ruleId, Guid workspaceId)
+        {
+            return Startable(ModelHub.GetAutomationRule(ruleId), workspaceId, DateTime.UtcNow).Select(x => x.Object.Id).Distinct().Count();
+        }
+
+        /// <summary>
+        /// Starts a rule by hand, whatever its trigger: queues a job for every object it covers
+        /// and its condition holds for.
+        /// </summary>
+        /// <param name="ruleId">The rule.</param>
+        /// <param name="workspaceId">The workspace it is started from; an inherited rule runs for its objects only.</param>
+        /// <param name="runId">The run, so that a start delivered twice queues nothing the second time.</param>
+        /// <param name="actorId">The account that starts it.</param>
+        /// <returns>How many jobs were queued.</returns>
+        public int Start(Guid ruleId, Guid workspaceId, Guid runId, Guid actorId)
+        {
+            var rule = ModelHub.GetAutomationRule(ruleId);
+            var jobs = new List<AutomationJob>();
+
+            foreach (var (@object, subjects, key, data) in Startable(rule, workspaceId, DateTime.UtcNow))
+            {
+                var occurrence = $"manual:{runId:N}:{@object.Id:N}{key}";
+                var snapshot = AutomationEventSnapshot.Write(new AutomationEvent
+                {
+                    Trigger = rule.Trigger,
+                    ObjectId = @object.Id,
+                    Subjects = subjects,
+                    Occurrence = occurrence,
+                    ActorId = actorId,
+                    Data = data
+                });
+
+                jobs.Add(CreateJob(rule, @object, rule.Trigger, occurrence, 0, snapshot));
+            }
+
+            if (!ModelHub.TryEnqueueAutomationJobs(jobs))
+            {
+                return 0;
+            }
+
+            RuleStarted?.Invoke(this, rule);
+
+            return jobs.Count;
+        }
+
+        /// <summary>
+        /// Returns what a start by hand runs a rule for: the objects of its scope its condition
+        /// holds for, and for a rule on a service level those whose target is in the state the
+        /// rule waits for. The workspace's own rule runs wherever it acts, an inherited one in
+        /// the workspace alone - its administrator does not administer the base.
+        /// </summary>
+        /// <param name="rule">The rule, or <see langword="null"/>.</param>
+        /// <param name="workspaceId">The workspace it is started from.</param>
+        /// <param name="now">The current time.</param>
+        /// <returns>The objects with what the event is about, the rest of its key and its data.</returns>
+        private static IEnumerable<(ObjectEntity Object, IReadOnlyCollection<string> Subjects, string Key, JsonObject Data)> Startable(AutomationRule rule, Guid workspaceId, DateTime now)
+        {
+            if (rule?.State != AutomationRuleState.Active)
+            {
+                return [];
+            }
+
+            var objects = Matching(rule, rule.WorkspaceId == workspaceId ? null : workspaceId);
+
+            return IsSla(rule)
+                ? Missed(rule, objects, now).Select(x => (x.Object, x.Subjects, $":{x.Key}", x.Data))
+                : objects.Select(x => (x, (IReadOnlyCollection<string>)[], string.Empty, (JsonObject)null));
+        }
+
+        /// <summary>
+        /// Puts a failed job back into the queue, with its attempts reset.
+        /// </summary>
+        /// <param name="jobId">The job.</param>
+        /// <returns>The job, or <see langword="null"/> when it is unknown or not failed.</returns>
         public AutomationJob Retry(Guid jobId)
         {
             var job = ModelHub.GetAutomationJob(jobId);
@@ -381,17 +537,85 @@ namespace KleeneStar.Automation.WebManager
             return job;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns the jobs of the rules of a workspace and the jobs inherited rules ran in it,
+        /// newest first.
+        /// </summary>
+        /// <param name="workspaceId">The workspace, or <see langword="null"/> for all.</param>
+        /// <param name="state">The state, or <see langword="null"/> for any.</param>
+        /// <param name="limit">How many jobs to return at most.</param>
+        /// <returns>The jobs.</returns>
         public IReadOnlyList<AutomationJob> GetJobs(Guid? workspaceId, AutomationJobState? state, int limit)
         {
             var rules = workspaceId is null
                 ? null
                 : ModelHub.GetAutomationRules(workspaceId).Select(x => x.Id).ToList();
 
-            return ModelHub.GetAutomationJobs(rules, state, limit);
+            // the jobs of the workspace's own rules wherever they acted, and the jobs inherited
+            // rules ran in the workspace
+            return ModelHub.GetAutomationJobs(rules, workspaceId, state, limit);
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns the rules acting in a workspace: its own and those it inherits from its
+        /// bases, without the ones an override replaces; disabled rules included.
+        /// </summary>
+        /// <param name="workspaceId">The workspace.</param>
+        /// <returns>The rules, the workspace's own first.</returns>
+        public IReadOnlyList<AutomationRule> GetEffectiveRules(Guid workspaceId)
+        {
+            return AutomationInheritance.Effective(CoreHub.WorkspaceManager.GetWorkspace(workspaceId));
+        }
+
+        /// <summary>
+        /// Returns the rules a workspace inherits from its bases, whether they act there or an
+        /// override of the workspace replaces them.
+        /// </summary>
+        /// <param name="workspaceId">The workspace.</param>
+        /// <returns>The inherited rules, the closest base's first.</returns>
+        public IReadOnlyList<AutomationRule> GetInheritedRules(Guid workspaceId)
+        {
+            return [.. AutomationInheritance.Reaching(CoreHub.WorkspaceManager.GetWorkspace(workspaceId)).Where(x => x.WorkspaceId != workspaceId)];
+        }
+
+        /// <summary>
+        /// Returns the ids of the rules an identity marked as favorites.
+        /// </summary>
+        /// <param name="identityId">The identity; <see cref="Guid.Empty"/> has none.</param>
+        /// <returns>The ids, possibly none.</returns>
+        public IReadOnlySet<Guid> GetFavoriteRuleIds(Guid identityId)
+        {
+            return identityId == Guid.Empty ? new HashSet<Guid>() : ModelHub.GetFavoriteAutomationRuleIds(identityId);
+        }
+
+        /// <summary>
+        /// Marks a rule as a favorite of an identity, or takes the mark away. The mark is
+        /// personal and no change of the rule: it is neither audited nor journaled.
+        /// </summary>
+        /// <param name="identityId">The identity; <see cref="Guid.Empty"/> marks nothing.</param>
+        /// <param name="ruleId">The rule.</param>
+        /// <param name="favorite">Whether the rule is a favorite.</param>
+        /// <returns><see langword="true"/> when the mark was stored; <see langword="false"/> when the identity or the rule does not exist.</returns>
+        public bool SetFavorite(Guid identityId, Guid ruleId, bool favorite)
+        {
+            return identityId != Guid.Empty && ModelHub.UpsertAutomationRuleBookmark(identityId, ruleId, favorite) is not null;
+        }
+
+        /// <summary>
+        /// Returns the execution log of a job.
+        /// </summary>
+        /// <param name="jobId">The job.</param>
+        /// <returns>The entries in the order the statements ran.</returns>
+        public IReadOnlyList<AutomationJobStep> GetJobSteps(Guid jobId)
+        {
+            return ModelHub.GetAutomationJobSteps(jobId);
+        }
+
+        /// <summary>
+        /// Subscribes to the events the triggers are raised from and records the rules' changes
+        /// and the failed jobs in the audit log. Called once at start-up; calling it again does
+        /// nothing.
+        /// </summary>
         public void Connect()
         {
             lock (_gate)
@@ -425,12 +649,22 @@ namespace KleeneStar.Automation.WebManager
                 return;
             }
 
+            JsonObject Data() => new()
+            {
+                ["approval"] = new JsonObject
+                {
+                    ["policy"] = approval.PolicyName,
+                    ["state"] = approval.State.ToString().ToLowerInvariant(),
+                    ["step"] = occurrence.StepName
+                }
+            };
+
             var @event = occurrence.Kind switch
             {
-                KleeneStar.Core.WebApproval.ApprovalOccurrenceKind.Requested => new AutomationEvent { Trigger = AutomationTriggerManager.ApprovalRequested, ObjectId = approval.ObjectId, Subjects = [approval.PolicyName], Occurrence = $"approval:{approval.Id:N}:requested", ActorId = occurrence.ActorId },
-                KleeneStar.Core.WebApproval.ApprovalOccurrenceKind.Completed => new AutomationEvent { Trigger = AutomationTriggerManager.ApprovalCompleted, ObjectId = approval.ObjectId, Subjects = [approval.State.ToString().ToLowerInvariant(), approval.PolicyName], Occurrence = $"approval:{approval.Id:N}:completed", ActorId = occurrence.ActorId },
+                KleeneStar.Core.WebApproval.ApprovalOccurrenceKind.Requested => new AutomationEvent { Trigger = AutomationTriggerManager.ApprovalRequested, ObjectId = approval.ObjectId, Subjects = [approval.PolicyName], Occurrence = $"approval:{approval.Id:N}:requested", ActorId = occurrence.ActorId, Data = Data() },
+                KleeneStar.Core.WebApproval.ApprovalOccurrenceKind.Completed => new AutomationEvent { Trigger = AutomationTriggerManager.ApprovalCompleted, ObjectId = approval.ObjectId, Subjects = [approval.State.ToString().ToLowerInvariant(), approval.PolicyName], Occurrence = $"approval:{approval.Id:N}:completed", ActorId = occurrence.ActorId, Data = Data() },
                 // once per step: the occurrence names the step, so the next check queues nothing
-                _ => new AutomationEvent { Trigger = AutomationTriggerManager.ApprovalOverdue, ObjectId = approval.ObjectId, Subjects = [occurrence.StepName, approval.PolicyName], Occurrence = $"approval:{approval.Id:N}:overdue:{approval.CurrentStep}" }
+                _ => new AutomationEvent { Trigger = AutomationTriggerManager.ApprovalOverdue, ObjectId = approval.ObjectId, Subjects = [occurrence.StepName, approval.PolicyName], Occurrence = $"approval:{approval.Id:N}:overdue:{approval.CurrentStep}", Data = Data() }
             };
 
             Raise(@event);
@@ -451,6 +685,7 @@ namespace KleeneStar.Automation.WebManager
             RuleAdded += (_, x) => Record(AuditCategory.Configuration, AuditAction.Created, x, AuditSeverity.Notice);
             RuleUpdated += (_, x) => Record(AuditCategory.Configuration, AuditAction.Updated, x, AuditSeverity.Notice);
             RuleRemoved += (_, x) => Record(AuditCategory.Configuration, AuditAction.Deleted, x, AuditSeverity.Critical);
+            RuleStarted += (_, x) => Record(AuditCategory.Configuration, AuditAction.Invoked, x, AuditSeverity.Notice);
 
             // a job that used its last attempt is something an operator has to look at
             JobFailed += (_, x) => Record(AuditCategory.Configuration, AuditAction.Updated, x, AuditSeverity.Warning);
@@ -485,11 +720,28 @@ namespace KleeneStar.Automation.WebManager
             }
 
             var trigger = commit.Type == CommitType.Created ? AutomationTriggerManager.ObjectCreated : AutomationTriggerManager.ObjectUpdated;
-            var subjects = (commit.Changes ?? [])
-                .Select(x => x.Field?.Name ?? (x.FieldId is Guid fieldId ? CoreHub.FieldManager.GetField(fieldId)?.Name : null) ?? x.Name)
-                .Where(x => !string.IsNullOrWhiteSpace(x))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            var changes = new JsonObject();
+            var subjects = new List<string>();
+
+            // what changed, from what to what: the flow reads it as changes.<field>.from / .to
+            foreach (var change in commit.Changes ?? [])
+            {
+                var name = change.Field?.Name ?? (change.FieldId is Guid fieldId ? CoreHub.FieldManager.GetField(fieldId)?.Name : null) ?? change.Name;
+
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                if (!subjects.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    subjects.Add(name);
+                }
+
+                var from = changes[name]?["from"]?.GetValue<string>() ?? change.OldValue;
+
+                changes[name] = new JsonObject { ["field"] = name, ["from"] = from, ["to"] = change.NewValue };
+            }
 
             Raise(new AutomationEvent
             {
@@ -497,7 +749,8 @@ namespace KleeneStar.Automation.WebManager
                 ObjectId = commit.ObjectId,
                 Subjects = subjects,
                 Occurrence = $"commit:{commit.Id:N}",
-                ActorId = commit.CreatedById ?? Guid.Empty
+                ActorId = commit.CreatedById ?? Guid.Empty,
+                Data = new JsonObject { ["changes"] = changes }
             });
         }
 
@@ -517,7 +770,11 @@ namespace KleeneStar.Automation.WebManager
                 Trigger = AutomationTriggerManager.TransitionExecuted,
                 ObjectId = result.ObjectId,
                 Subjects = [result.Target.Name],
-                Occurrence = $"transition:{result.ObjectId:N}:{result.Target.Id:N}:{DateTime.UtcNow.Ticks}"
+                Occurrence = $"transition:{result.ObjectId:N}:{result.Target.Id:N}:{DateTime.UtcNow.Ticks}",
+                Data = new JsonObject
+                {
+                    ["transition"] = new JsonObject { ["from"] = result.Source?.Name, ["to"] = result.Target.Name }
+                }
             });
         }
 
@@ -538,7 +795,16 @@ namespace KleeneStar.Automation.WebManager
                 ObjectId = comment.ObjectId,
                 Subjects = [comment.Visibility == CommentVisibility.InternalTeam ? "internal" : "public"],
                 Occurrence = $"comment:{comment.Id:N}",
-                ActorId = comment.AuthorId
+                ActorId = comment.AuthorId,
+                Data = new JsonObject
+                {
+                    ["comment"] = new JsonObject
+                    {
+                        ["text"] = KleeneStar.Core.WebControl.ProseText.ToPlainText(comment.Content),
+                        ["internal"] = comment.Visibility == CommentVisibility.InternalTeam,
+                        ["author"] = comment.AuthorId == Guid.Empty ? null : comment.AuthorId.ToString()
+                    }
+                }
             });
         }
 
@@ -550,10 +816,22 @@ namespace KleeneStar.Automation.WebManager
         /// <returns>True when the rule can act on the object.</returns>
         private static bool AppliesTo(AutomationRule rule, ObjectEntity @object)
         {
+            return IsActiveFor(rule, @object)
+                && AutomationInheritance.ActsIn(rule, CoreHub.WorkspaceManager.GetWorkspace(@object.WorkspaceId));
+        }
+
+        /// <summary>
+        /// Checks whether a rule is active and covers the object's class - its own class or one
+        /// derived from it - leaving aside in which workspace it acts.
+        /// </summary>
+        /// <param name="rule">The rule.</param>
+        /// <param name="object">The object, or <see langword="null"/>.</param>
+        /// <returns>True when the rule reacts to the object's class.</returns>
+        private static bool IsActiveFor(AutomationRule rule, ObjectEntity @object)
+        {
             return rule?.State == AutomationRuleState.Active
                 && @object is not null
-                && rule.WorkspaceId == @object.WorkspaceId
-                && (rule.ClassId is null || rule.ClassId == @object.ClassId);
+                && AutomationInheritance.Covers(rule, @object.ClassId);
         }
 
         /// <summary>
@@ -588,6 +866,17 @@ namespace KleeneStar.Automation.WebManager
                 }
 
                 job.Actions = rule.Actions ?? string.Empty;
+            }
+
+            var flow = AutomationFlow.Parse(job.Actions);
+
+            // the rule was valid when it was saved; a flow that no longer reads - an action of a
+            // plugin that is gone - waits for somebody instead of failing five times
+            if (flow.Problems.Count > 0)
+            {
+                Finish(job, AutomationJobState.Failed, $"The flow cannot be read: {string.Join(" ", flow.Problems)}", _worker);
+                JobFailed?.Invoke(this, job);
+                return;
             }
 
             var actor = rule.RunAsId ?? rule.CreatedById ?? Guid.Empty;
@@ -628,6 +917,41 @@ namespace KleeneStar.Automation.WebManager
                 return true;
             }
 
+            // whether the rule acts in a workspace, asked once per workspace of the run: the
+            // objects of a loop are mostly in one
+            var reach = new Dictionary<Guid, bool>();
+
+            bool InReach(ObjectEntity target)
+            {
+                if (!reach.TryGetValue(target.WorkspaceId, out var acts))
+                {
+                    reach[target.WorkspaceId] = acts = AutomationInheritance.ActsIn(rule, CoreHub.WorkspaceManager.GetWorkspace(target.WorkspaceId));
+                }
+
+                return acts;
+            }
+
+            var interpreter = new AutomationInterpreter(new AutomationRunContext
+            {
+                Job = job,
+                Rule = rule,
+                ActorId = actor,
+                Holds = Holds,
+                InScope = x => AppliesTo(rule, x),
+                InReach = InReach,
+                Save = steps =>
+                {
+                    if (ModelHub.UpdateAutomationJob(job, _worker, steps))
+                    {
+                        return true;
+                    }
+
+                    Interlocked.Exchange(ref lost, 1);
+
+                    return false;
+                }
+            });
+
             try
             {
                 using var identity = actor == Guid.Empty ? null : CoreHub.SessionManager.BeginIdentity(actor);
@@ -635,49 +959,28 @@ namespace KleeneStar.Automation.WebManager
                 using var silent = CoreHub.BeginSilentNotifications();
                 using var activity = CoreHub.AuditManager?.BeginActivity(AuditOrigin.Automation, actor, $"automation:{rule.Id:N}");
 
-                var lines = AutomationScript.Parse(job.Actions);
-
-                for (var index = job.CompletedActions; index < lines.Count; index++)
-                {
-                    // the job must still be this worker's before it acts again
-                    if (!Holds())
-                    {
-                        return;
-                    }
-
-                    var line = lines[index];
-                    var action = AutomationHub.AutomationActionManager.Get(line.Key)
-                        ?? throw new InvalidOperationException($"Line {line.Number}: unknown action '{line.Key}'.");
-
-                    // current scope after any move or removal since the previous action
-                    @object = CoreHub.ObjectManager.GetObject(job.ObjectId);
-                    if (!AppliesTo(rule, @object))
-                    {
-                        heartbeat.Change(Timeout.Infinite, Timeout.Infinite);
-                        Finish(job, AutomationJobState.Skipped, null, _worker);
-                        return;
-                    }
-
-                    action.Execute(new AutomationActionContext
-                    {
-                        Object = @object,
-                        Rule = rule,
-                        Job = job,
-                        ActorId = actor,
-                        Index = index
-                    }, line.Argument);
-
-                    job.CompletedActions = index + 1;
-
-                    if (!ModelHub.UpdateAutomationJob(job, _worker))
-                    {
-                        Interlocked.Exchange(ref lost, 1);
-                        return;
-                    }
-                }
+                interpreter.Run(flow);
 
                 heartbeat.Change(Timeout.Infinite, Timeout.Infinite);
-                Finish(job, AutomationJobState.Succeeded, null, _worker);
+                interpreter.Record();
+                Finish(job, AutomationJobState.Succeeded, null, _worker, interpreter.TakePending());
+            }
+            catch (AutomationStopException stop)
+            {
+                // a 'stop' of the flow, or the object left the rule's scope
+                heartbeat.Change(Timeout.Infinite, Timeout.Infinite);
+                interpreter.Record();
+                Finish(job, stop.State, stop.Reason, _worker, interpreter.TakePending());
+
+                if (stop.State == AutomationJobState.Failed)
+                {
+                    JobFailed?.Invoke(this, job);
+                }
+            }
+            catch (AutomationLostException)
+            {
+                heartbeat.Change(Timeout.Infinite, Timeout.Infinite);
+                Interlocked.Exchange(ref lost, 1);
             }
             catch (Exception ex)
             {
@@ -685,7 +988,9 @@ namespace KleeneStar.Automation.WebManager
 
                 if (Volatile.Read(ref lost) == 0)
                 {
-                    Fail(job, ex);
+                    interpreter.LogFailure(ex);
+                    interpreter.Record();
+                    Fail(job, ex, interpreter.TakePending());
                 }
             }
             finally
@@ -701,13 +1006,14 @@ namespace KleeneStar.Automation.WebManager
         /// <param name="state">Its final state.</param>
         /// <param name="error">The error to keep, or <see langword="null"/>.</param>
         /// <param name="worker">The worker that must still hold the job, or <see langword="null"/> for no check.</param>
-        private static void Finish(AutomationJob job, AutomationJobState state, string error, string worker)
+        /// <param name="steps">The log entries written with the outcome, or <see langword="null"/>.</param>
+        private static void Finish(AutomationJob job, AutomationJobState state, string error, string worker, IReadOnlyCollection<AutomationJobStep> steps = null)
         {
             job.State = state;
             job.LastError = error;
             job.LockedBy = null;
             job.LockedUntil = null;
-            ModelHub.UpdateAutomationJob(job, worker);
+            ModelHub.UpdateAutomationJob(job, worker, steps);
         }
 
         /// <summary>
@@ -715,13 +1021,14 @@ namespace KleeneStar.Automation.WebManager
         /// </summary>
         /// <param name="job">The job.</param>
         /// <param name="error">The failure.</param>
-        private void Fail(AutomationJob job, Exception error)
+        /// <param name="steps">The log entries written with the failure, or <see langword="null"/>.</param>
+        private void Fail(AutomationJob job, Exception error, IReadOnlyCollection<AutomationJobStep> steps = null)
         {
             var message = (error is System.Reflection.TargetInvocationException { InnerException: { } inner } ? inner : error)?.Message;
 
             if (job.Attempts >= MaxAttempts)
             {
-                Finish(job, AutomationJobState.Failed, message, _worker);
+                Finish(job, AutomationJobState.Failed, message, _worker, steps);
                 JobFailed?.Invoke(this, job);
 
                 return;
@@ -732,7 +1039,7 @@ namespace KleeneStar.Automation.WebManager
             job.LockedBy = null;
             job.LockedUntil = null;
             job.NextAttempt = DateTime.UtcNow + Backoff(job.Attempts);
-            ModelHub.UpdateAutomationJob(job, _worker);
+            ModelHub.UpdateAutomationJob(job, _worker, steps);
         }
 
         /// <summary>
@@ -762,7 +1069,7 @@ namespace KleeneStar.Automation.WebManager
             // scheduled rule runs on its own interval
             foreach (var @object in Matching(rule))
             {
-                queued += Enqueue(rule, @object.Id, rule.Trigger, $"schedule:{@object.Id:N}:{bucket}", 0);
+                queued += Enqueue(rule, @object, rule.Trigger, $"schedule:{@object.Id:N}:{bucket}", 0, null);
             }
 
             return queued;
@@ -778,11 +1085,51 @@ namespace KleeneStar.Automation.WebManager
         private int ScheduleSla(AutomationRule rule, DateTime now)
         {
             // a breach is announced once per target and cycle, and so is the warning before it
-            var atRisk = string.Equals(rule.Trigger, AutomationTriggerManager.SlaAtRisk, StringComparison.OrdinalIgnoreCase);
-            var wanted = atRisk ? TypeStatusSla.AtRisk : TypeStatusSla.Violated;
+            var prefix = string.Equals(rule.Trigger, AutomationTriggerManager.SlaAtRisk, StringComparison.OrdinalIgnoreCase) ? "slarisk" : "sla";
             var queued = 0;
 
-            foreach (var @object in Matching(rule))
+            foreach (var (@object, subjects, key, data) in Missed(rule, Matching(rule), now))
+            {
+                var occurrence = $"{prefix}:{@object.Id:N}:{key}";
+                var snapshot = AutomationEventSnapshot.Write(new AutomationEvent
+                {
+                    Trigger = rule.Trigger,
+                    ObjectId = @object.Id,
+                    Subjects = subjects,
+                    Occurrence = occurrence,
+                    Data = data
+                });
+
+                queued += Enqueue(rule, @object, rule.Trigger, occurrence, 0, snapshot);
+            }
+
+            return queued;
+        }
+
+        /// <summary>
+        /// Determines whether a rule runs on a service level: one missed or one at risk.
+        /// </summary>
+        /// <param name="rule">The rule.</param>
+        /// <returns><see langword="true"/> for a rule on an <c>sla.*</c> trigger.</returns>
+        private static bool IsSla(AutomationRule rule)
+        {
+            return string.Equals(rule.Trigger, AutomationTriggerManager.SlaBreached, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(rule.Trigger, AutomationTriggerManager.SlaAtRisk, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Returns the service level targets of objects that are in the state a rule waits for:
+        /// missed, or at risk.
+        /// </summary>
+        /// <param name="rule">The rule, on an <c>sla.*</c> trigger.</param>
+        /// <param name="objects">The objects.</param>
+        /// <param name="now">The current time.</param>
+        /// <returns>The objects with the names of target and agreement, the target and cycle as a key, and the data of the event.</returns>
+        private static IEnumerable<(ObjectEntity Object, IReadOnlyCollection<string> Subjects, string Key, JsonObject Data)> Missed(AutomationRule rule, IEnumerable<ObjectEntity> objects, DateTime now)
+        {
+            var wanted = string.Equals(rule.Trigger, AutomationTriggerManager.SlaAtRisk, StringComparison.OrdinalIgnoreCase) ? TypeStatusSla.AtRisk : TypeStatusSla.Violated;
+
+            foreach (var @object in objects)
             {
                 foreach (var (policy, target, evaluation) in SlaEvaluations.For(@object, now))
                 {
@@ -791,30 +1138,49 @@ namespace KleeneStar.Automation.WebManager
                         continue;
                     }
 
-                    queued += Enqueue(rule, @object.Id, rule.Trigger, $"{(atRisk ? "slarisk" : "sla")}:{@object.Id:N}:{target.Id:N}:{evaluation.Cycle}", 0);
+                    yield return (@object, [target.Name, policy.Name], $"{target.Id:N}:{evaluation.Cycle}", new JsonObject { ["sla"] = new JsonObject { ["agreement"] = policy.Name, ["target"] = target.Name } });
                 }
             }
-
-            return queued;
         }
 
         /// <summary>
         /// Returns the active objects a rule applies to.
         /// </summary>
         /// <param name="rule">The rule.</param>
+        /// <param name="workspaceId">The only workspace to look at, or <see langword="null"/> for every one the rule acts in.</param>
         /// <returns>The objects.</returns>
-        private static List<ObjectEntity> Scope(AutomationRule rule)
+        private static List<ObjectEntity> Scope(AutomationRule rule, Guid? workspaceId = null)
         {
             using var unrestricted = CoreHub.SecurityLevelManager?.BeginUnrestricted();
 
-            var query = new Query<ObjectEntity>().WhereEquals(x => x.WorkspaceId, rule.WorkspaceId);
+            var objects = new List<ObjectEntity>();
+            var covered = new Dictionary<Guid, bool>();
 
-            if (rule.ClassId is Guid classId)
+            // the rule's workspace and every derived one it acts in
+            foreach (var workspace in AutomationInheritance.Workspaces(rule).Where(x => workspaceId is null || x.Id == workspaceId))
             {
-                query = query.WhereEquals(x => x.ClassId, classId);
+                var query = new Query<ObjectEntity>().WhereEquals(x => x.WorkspaceId, workspace.Id);
+
+                foreach (var @object in CoreHub.ObjectManager.GetObjects(query))
+                {
+                    if (@object.State != WorkspaceState.Active)
+                    {
+                        continue;
+                    }
+
+                    if (!covered.TryGetValue(@object.ClassId, out var covers))
+                    {
+                        covered[@object.ClassId] = covers = AutomationInheritance.Covers(rule, @object.ClassId);
+                    }
+
+                    if (covers)
+                    {
+                        objects.Add(@object);
+                    }
+                }
             }
 
-            return [.. CoreHub.ObjectManager.GetObjects(query).Where(x => x.State == WorkspaceState.Active)];
+            return objects;
         }
 
         /// <summary>
@@ -832,12 +1198,13 @@ namespace KleeneStar.Automation.WebManager
         /// Returns the objects of a rule's scope its condition holds for.
         /// </summary>
         /// <param name="rule">The rule.</param>
+        /// <param name="workspaceId">The only workspace to look at, or <see langword="null"/> for every one the rule acts in.</param>
         /// <returns>The objects.</returns>
-        private static IEnumerable<ObjectEntity> Matching(AutomationRule rule)
+        private static IEnumerable<ObjectEntity> Matching(AutomationRule rule, Guid? workspaceId = null)
         {
             var condition = Condition(rule);
 
-            return Scope(rule).Where(condition);
+            return Scope(rule, workspaceId).Where(condition);
         }
 
         /// <summary>

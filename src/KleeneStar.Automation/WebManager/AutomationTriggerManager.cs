@@ -74,10 +74,16 @@ namespace KleeneStar.Automation.WebManager
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the registered triggers, ordered by key.
+        /// </summary>
         public IReadOnlyList<IAutomationTrigger> Triggers => [.. _catalog.Items.OrderBy(x => x.Key, StringComparer.Ordinal)];
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns a trigger.
+        /// </summary>
+        /// <param name="key">The key.</param>
+        /// <returns>The trigger, or <see langword="null"/> for an unknown key.</returns>
         public IAutomationTrigger Get(string key)
         {
             return _catalog.Find(key);
@@ -89,7 +95,10 @@ namespace KleeneStar.Automation.WebManager
         /// </summary>
         public long Version => _catalog.Version;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Registers a trigger that is no type of a plugin; one registered under an existing key replaces it.
+        /// </summary>
+        /// <param name="item">The trigger.</param>
         public void Register(IAutomationTrigger item)
         {
             _catalog.Register(item);

@@ -55,6 +55,12 @@ namespace KleeneStar.Automation.WebAutomation
         /// <param name="context">What the action works on.</param>
         /// <param name="argument">The argument.</param>
         void Execute(AutomationActionContext context, string argument);
+
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor, or
+        /// <see langword="null"/> for an action offered with one field for its whole argument.
+        /// </summary>
+        AutomationActionForm Form => null;
     }
 
     /// <summary>
@@ -83,9 +89,16 @@ namespace KleeneStar.Automation.WebAutomation
         public Guid ActorId { get; init; }
 
         /// <summary>
-        /// Gets the position of the action in the script.
+        /// Gets the position of the action among the actions the job ran, in the order they ran:
+        /// for a flow without branches and loops, its position in the script.
         /// </summary>
         public int Index { get; init; }
+
+        /// <summary>
+        /// Gets where the action stands in the flow, with the iterations of the loops around it
+        /// (<c>4#2/7</c>), or <see langword="null"/>.
+        /// </summary>
+        public string Path { get; init; }
 
         /// <summary>
         /// Gets a key unique to this action of this job, for an action that creates something

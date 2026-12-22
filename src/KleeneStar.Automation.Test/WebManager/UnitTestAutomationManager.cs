@@ -49,7 +49,7 @@ namespace KleeneStar.Automation.Test.WebManager
         /// Creates an object directly, without raising an event.
         /// </summary>
         /// <param name="database">The database.</param>
-        /// <param name="classId">The class.</param>
+        /// <param name="classIds">The class.</param>
         /// <param name="summary">The summary.</param>
         /// <returns>The object id.</returns>
         private static Guid Object(string database, Guid classId, string summary)
@@ -71,7 +71,7 @@ namespace KleeneStar.Automation.Test.WebManager
         /// <param name="actions">The script.</param>
         /// <param name="condition">The WQL condition, or <see langword="null"/>.</param>
         /// <param name="parameter">The trigger parameter, or <see langword="null"/>.</param>
-        /// <param name="classId">The class, or <see langword="null"/>.</param>
+        /// <param name="classIds">The class, or <see langword="null"/>.</param>
         /// <returns>The rule.</returns>
         private static AutomationRule Rule(string trigger, string actions, string condition = null, string parameter = null, Guid? classId = null)
         {
@@ -79,7 +79,7 @@ namespace KleeneStar.Automation.Test.WebManager
             {
                 Name = "rule " + Guid.NewGuid().ToString("N")[..6],
                 WorkspaceId = WorkspaceId,
-                ClassId = classId,
+                ClassIds = classId is Guid narrowed ? [narrowed] : [],
                 Trigger = trigger,
                 TriggerParameter = parameter,
                 Condition = condition,
@@ -368,6 +368,55 @@ namespace KleeneStar.Automation.Test.WebManager
         }
 
         /// <summary>
+        /// A rule on any trigger is started by hand for the objects of its class its condition
+        /// holds for; the same run queues nothing twice, another run does.
+        /// </summary>
+        [Fact]
+        public void Start_QueuesTheMatchingObjectsOncePerRun()
+        {
+            var database = nameof(Start_QueuesTheMatchingObjectsOncePerRun);
+            Seed(database);
+
+            var match = Object(database, ClassId, "Start me");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "archive", condition: "Summary ~ \"Start\"");
+            var run = Guid.NewGuid();
+            var started = 0;
+
+            AutomationHub.AutomationManager.RuleStarted += (_, _) => started++;
+
+            Assert.Equal(1, AutomationHub.AutomationManager.CountStart(rule.Id, WorkspaceId));
+            Assert.Equal(1, AutomationHub.AutomationManager.Start(rule.Id, WorkspaceId, run, Guid.NewGuid()));
+            Assert.Equal(0, AutomationHub.AutomationManager.Start(rule.Id, WorkspaceId, run, Guid.NewGuid()));
+            Assert.Equal(1, AutomationHub.AutomationManager.Start(rule.Id, WorkspaceId, Guid.NewGuid(), Guid.NewGuid()));
+
+            Assert.Equal(2, started);
+            Assert.All(JobsOf(rule), x => Assert.Equal(match, x.ObjectId));
+            Assert.Equal(2, JobsOf(rule).Count);
+        }
+
+        /// <summary>
+        /// A disabled rule is not started, nor is a rule from a workspace it does not act in.
+        /// </summary>
+        [Fact]
+        public void Start_RefusesADisabledRuleAndAForeignWorkspace()
+        {
+            var database = nameof(Start_RefusesADisabledRuleAndAForeignWorkspace);
+            Seed(database);
+            Object(database, ClassId, "Any");
+
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "archive");
+
+            Assert.Equal(0, AutomationHub.AutomationManager.CountStart(rule.Id, Guid.NewGuid()));
+            Assert.Equal(0, AutomationHub.AutomationManager.Start(rule.Id, Guid.NewGuid(), Guid.NewGuid(), Guid.Empty));
+
+            rule.State = AutomationRuleState.Disabled;
+            AutomationHub.AutomationManager.UpdateRule(rule);
+
+            Assert.Equal(0, AutomationHub.AutomationManager.Start(rule.Id, WorkspaceId, Guid.NewGuid(), Guid.Empty));
+            Assert.Empty(JobsOf(rule));
+        }
+
+        /// <summary>
         /// A rule is validated in full before it is stored: an unknown action, a wrong argument,
         /// a broken condition and a schedule without interval are refused with their lines.
         /// </summary>
@@ -380,7 +429,7 @@ namespace KleeneStar.Automation.Test.WebManager
             {
                 Name = "broken",
                 WorkspaceId = WorkspaceId,
-                ClassId = ClassId,
+                ClassIds = [ClassId],
                 Trigger = AutomationTriggerManager.Schedule,
                 Condition = "Summary ~~ ",
                 Actions = "teleport now\nset Missing=1\nassign nobody-known"

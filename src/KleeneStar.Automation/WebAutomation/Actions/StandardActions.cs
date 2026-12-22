@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebControl;
 using KleeneStar.Core.WebManager;
 using KleeneStar.Core.WebParameter;
 using KleeneStar.Core.WebWorkflow;
@@ -7,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System;
 using WebExpress.WebIndex.Queries;
+using WebExpress.WebUI.WebIcon;
 using ObjectEntity = KleeneStar.Model.Entities.Object;
 
 namespace KleeneStar.Automation.WebAutomation.Actions
@@ -65,33 +67,7 @@ namespace KleeneStar.Automation.WebAutomation.Actions
         /// <returns>The accounts addressed.</returns>
         internal static IReadOnlyCollection<Guid> ResolveRecipients(ObjectEntity @object, string recipients)
         {
-            var addressed = new HashSet<Guid>();
-
-            foreach (var item in (recipients ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                switch (item.ToLowerInvariant())
-                {
-                    case "assignee":
-                        if (@object?.AssigneeId is Guid assignee) { addressed.Add(assignee); }
-                        break;
-
-                    case "reporter":
-                        if (@object?.CreatorId is Guid creator) { addressed.Add(creator); }
-                        break;
-
-                    case "watchers":
-                        foreach (var watcher in CoreHub.WatcherManager.GetWatchers(@object.Id)) { addressed.Add(watcher.IdentityId); }
-                        break;
-
-                    default:
-                        if (IdentityResolver.Resolve(item) is { } identity) { addressed.Add(identity.Id); }
-                        break;
-                }
-            }
-
-            addressed.Remove(Guid.Empty);
-
-            return addressed;
+            return AutomationRecipients.Resolve(@object, recipients);
         }
 
         /// <summary>
@@ -101,18 +77,7 @@ namespace KleeneStar.Automation.WebAutomation.Actions
         /// <returns><see langword="null"/> when every recipient resolves, else the problem.</returns>
         internal static string ValidateRecipients(string recipients)
         {
-            var items = (recipients ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-            if (items.Length == 0)
-            {
-                return "name the recipients: assignee, reporter, watchers or accounts.";
-            }
-
-            var unknown = items
-                .Where(x => x.ToLowerInvariant() is not ("assignee" or "reporter" or "watchers") && IdentityResolver.Resolve(x) is null)
-                .ToList();
-
-            return unknown.Count == 0 ? null : $"unknown recipient '{unknown[0]}'.";
+            return AutomationRecipients.Validate(recipients);
         }
 
         /// <summary>
@@ -135,13 +100,50 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </summary>
     public sealed class AssignAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "assign";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.assign";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            var (compose, decompose) = AutomationActionForm.Pattern("{who}");
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.assign.label",
+                Description = "kleenestar.automation:automation.action.assign.description",
+                Summary = "kleenestar.automation:automation.action.assign.summary",
+                Category = AutomationActionCategories.Object,
+                Icon = new IconUserCheck(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "who", Label = "kleenestar.automation:automation.action.assign.who", Required = true, Help = "kleenestar.automation:automation.action.assign.who.help", Placeholder = "kleenestar.automation:automation.action.assign.who.placeholder" }
+                ],
+                Compose = compose,
+                Decompose = decompose
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             return argument?.Trim().ToLowerInvariant() is "reporter" or "unassigned" || IdentityResolver.Resolve(argument) is not null
@@ -149,7 +151,11 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 : $"unknown account '{argument}'.";
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             Guid? assignee = argument.Trim().ToLowerInvariant() switch
@@ -185,13 +191,50 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </summary>
     public sealed class TransitionAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "transition";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.transition";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            var (compose, decompose) = AutomationActionForm.Pattern("{state}");
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.transition.label",
+                Description = "kleenestar.automation:automation.action.transition.description",
+                Summary = "kleenestar.automation:automation.action.transition.summary",
+                Category = AutomationActionCategories.Workflow,
+                Icon = new IconRightLeft(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "state", Label = "kleenestar.automation:automation.action.transition.state", Kind = AutomationParameterKind.Select, Required = true, Options = AutomationFormOptions.States }
+                ],
+                Compose = compose,
+                Decompose = decompose
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             if (string.IsNullOrWhiteSpace(argument))
@@ -209,7 +252,11 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 : $"the class has no state '{argument}'.";
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             var field = ClassFields.Active(context.Object.ClassId).FirstOrDefault(x => x.FieldType == FieldType.Workflow)
@@ -243,13 +290,51 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </summary>
     public sealed class SetAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "set";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.set";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            var (compose, decompose) = AutomationActionForm.Pattern("{field}={value}");
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.set.label",
+                Description = "kleenestar.automation:automation.action.set.description",
+                Summary = "kleenestar.automation:automation.action.set.summary",
+                Category = AutomationActionCategories.Object,
+                Icon = new IconPen(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "field", Label = "kleenestar.automation:automation.action.set.field", Kind = AutomationParameterKind.Select, Required = true, Options = AutomationFormOptions.Fields },
+                    new AutomationActionParameter { Name = "value", Label = "kleenestar.automation:automation.action.set.value", Computed = true, Help = "kleenestar.automation:automation.action.set.value.help" }
+                ],
+                Compose = compose,
+                Decompose = decompose
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             var separator = (argument ?? string.Empty).IndexOf('=');
@@ -266,7 +351,11 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 : $"the class has no field '{name}'.";
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             var separator = argument.IndexOf('=');
@@ -285,19 +374,70 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </summary>
     public sealed class CommentAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "comment";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.comment";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.comment.label",
+                Description = "kleenestar.automation:automation.action.comment.description",
+                Summary = "kleenestar.automation:automation.action.comment.summary",
+                Category = AutomationActionCategories.Notify,
+                Icon = new IconComment(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "internal", Label = "kleenestar.automation:automation.action.comment.internal", Kind = AutomationParameterKind.Switch, Help = "kleenestar.automation:automation.action.comment.internal.help" },
+                    new AutomationActionParameter { Name = "text", Label = "kleenestar.automation:automation.action.comment.text", Kind = AutomationParameterKind.Multiline, Required = true, Computed = true }
+                ],
+                Compose = values => (AutomationActionForm.IsOn(values, "internal") ? "internal: " : string.Empty) + AutomationActionForm.OneLine(values.GetValueOrDefault("text")),
+                Decompose = argument =>
+                {
+                    var value = argument?.Trim() ?? string.Empty;
+                    var @internal = value.StartsWith("internal:", StringComparison.OrdinalIgnoreCase);
+
+                    return new Dictionary<string, string>
+                    {
+                        ["internal"] = @internal ? "true" : "false",
+                        ["text"] = @internal ? value["internal:".Length..].Trim() : value
+                    };
+                }
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             return string.IsNullOrWhiteSpace(Parse(argument).Text) ? "write the text of the comment." : null;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             if (context.ActorId == Guid.Empty)
@@ -310,7 +450,7 @@ namespace KleeneStar.Automation.WebAutomation.Actions
             // a resumed job does not write the same comment twice
             if (CoreHub.CommentManager.GetComments(context.Object.Id).Any(x => x.AuthorId == context.ActorId
                 && x.Created >= context.Job.Created
-                && string.Equals(x.Content, text, StringComparison.Ordinal)))
+                && string.Equals(x.Content, ProseText.ForStorage(text), StringComparison.Ordinal)))
             {
                 return;
             }
@@ -348,13 +488,51 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </summary>
     public sealed class NotifyAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "notify";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.notify";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            var (compose, decompose) = AutomationActionForm.Pattern("{recipients}: {text}");
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.notify.label",
+                Description = "kleenestar.automation:automation.action.notify.description",
+                Summary = "kleenestar.automation:automation.action.notify.summary",
+                Category = AutomationActionCategories.Notify,
+                Icon = new IconBell(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "recipients", Label = "kleenestar.automation:automation.action.notify.recipients", Required = true, Help = "kleenestar.automation:automation.action.notify.recipients.help", Placeholder = "kleenestar.automation:automation.action.notify.recipients.placeholder" },
+                    new AutomationActionParameter { Name = "text", Label = "kleenestar.automation:automation.action.notify.text", Kind = AutomationParameterKind.Multiline, Required = true, Computed = true }
+                ],
+                Compose = compose,
+                Decompose = decompose
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             var (recipients, text) = StandardActions.SplitAtColon(argument);
@@ -364,7 +542,11 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 : StandardActions.ValidateRecipients(recipients);
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             var (recipients, text) = StandardActions.SplitAtColon(argument);
@@ -386,13 +568,51 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </summary>
     public sealed class SubtaskAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "subtask";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.subtask";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            var (compose, decompose) = AutomationActionForm.Pattern("{target}: {summary}");
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.subtask.label",
+                Description = "kleenestar.automation:automation.action.subtask.description",
+                Summary = "kleenestar.automation:automation.action.subtask.summary",
+                Category = AutomationActionCategories.Create,
+                Icon = new IconSitemap(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "target", Label = "kleenestar.automation:automation.action.subtask.target", Kind = AutomationParameterKind.Select, Required = true, Options = AutomationFormOptions.Classes },
+                    new AutomationActionParameter { Name = "summary", Label = "kleenestar.automation:automation.action.subtask.text", Required = true, Computed = true }
+                ],
+                Compose = compose,
+                Decompose = decompose
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             var (target, summary) = StandardActions.SplitAtColon(argument);
@@ -405,7 +625,11 @@ namespace KleeneStar.Automation.WebAutomation.Actions
             return ResolveClass(target) is null ? $"unknown class '{target}'." : null;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             var (target, summary) = StandardActions.SplitAtColon(argument);
@@ -510,13 +734,50 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </summary>
     public sealed class EscalateAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "escalate";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.escalate";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            var (compose, decompose) = AutomationActionForm.Pattern("{priority}");
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.escalate.label",
+                Description = "kleenestar.automation:automation.action.escalate.description",
+                Summary = "kleenestar.automation:automation.action.escalate.summary",
+                Category = AutomationActionCategories.Object,
+                Icon = new IconArrowTrendUp(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "priority", Label = "kleenestar.automation:automation.action.escalate.priority", Kind = AutomationParameterKind.Select, Help = "kleenestar.automation:automation.action.escalate.priority.help", Options = AutomationFormOptions.Priorities }
+                ],
+                Compose = compose,
+                Decompose = decompose
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             if (string.IsNullOrWhiteSpace(argument) || @class is null)
@@ -529,7 +790,11 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 : $"the class has no priority '{argument}'.";
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             var field = ClassFields.Active(context.Object.ClassId).FirstOrDefault(x => x.FieldType == FieldType.Priority)
@@ -581,13 +846,50 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </summary>
     public sealed class PostFunctionAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "postfunction";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.postfunction";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            var (compose, decompose) = AutomationActionForm.Pattern("{function}");
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.postfunction.label",
+                Description = "kleenestar.automation:automation.action.postfunction.description",
+                Summary = "kleenestar.automation:automation.action.postfunction.summary",
+                Category = AutomationActionCategories.Workflow,
+                Icon = new IconCode(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "function", Label = "kleenestar.automation:automation.action.postfunction.function", Kind = AutomationParameterKind.Select, Required = true, Options = AutomationFormOptions.PostFunctions }
+                ],
+                Compose = compose,
+                Decompose = decompose
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             return CoreHub.WorkflowPostFunctionManager?.Get(argument?.Trim()) is null
@@ -595,7 +897,11 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 : null;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             var function = CoreHub.WorkflowPostFunctionManager?.Get(argument.Trim())

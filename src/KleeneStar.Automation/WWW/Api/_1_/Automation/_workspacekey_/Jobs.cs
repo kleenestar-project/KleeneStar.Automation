@@ -2,9 +2,13 @@ using KleeneStar.Core.WebRestApi;
 using KleeneStar.Model.Entities;
 using KleeneStar.Model;
 using System;
+using WebExpress.WebCore.Internationalization;
 using WebExpress.WebCore.WebAttribute;
 using WebExpress.WebCore.WebMessage;
 using WebExpress.WebCore.WebRestApi;
+using KleeneStar.Core;
+using KleeneStar.Core.WebParameter;
+using WebExpress.WebCore.WebUri;
 
 namespace KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_
 {
@@ -43,6 +47,22 @@ namespace KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_
                 return refusal;
             }
 
+            // ?job=<id> answers the execution log of one job of the workspace
+            // the retry page's form loads before it is used; it opens on no record
+            if (JsonApi.IsFormLoad(request))
+            {
+                return JsonApi.EmptyForm();
+            }
+
+            if (JsonApi.ParseId(request.GetParameter("job")?.Value) is Guid logId)
+            {
+                var logged = Model.ModelHub.GetAutomationJob(logId);
+
+                return logged is null || !Belongs(logged, workspace.Id)
+                    ? new ResponseNotFound()
+                    : JsonApi.Json(AutomationApi.ToDto(AutomationHub.AutomationManager.GetJobSteps(logged.Id)));
+            }
+
             AutomationJobState? state = Enum.TryParse<AutomationJobState>(request.GetParameter("state")?.Value, true, out var parsed) ? parsed : null;
 
             return JsonApi.Json(AutomationApi.ToDto(AutomationHub.AutomationManager.GetJobs(workspace.Id, state, 200)));
@@ -52,7 +72,7 @@ namespace KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_
         /// Handles <c>POST</c>: runs the failed job the body names again.
         /// </summary>
         /// <param name="request">The request.</param>
-        /// <returns><c>204</c>, <c>404</c> for an unknown job, or a refusal for one that has not failed.</returns>
+        /// <returns>The job's id and the overview the retry page follows, <c>404</c> for an unknown job, or a refusal for one that has not failed.</returns>
         [Method(RequestMethod.POST)]
         public IResponse Retry(IRequest request)
         {
@@ -65,16 +85,26 @@ namespace KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_
 
             var id = JsonApi.ParseId(JsonApi.Read<JsonApi.IdPayload>(request)?.Id);
             var job = id is { } jobId ? Model.ModelHub.GetAutomationJob(jobId) : null;
-            var rule = job is null ? null : AutomationHub.AutomationManager.GetRule(job.RuleId);
-
-            if (job is null || rule?.WorkspaceId != workspace.Id)
+            if (job is null || !Belongs(job, workspace.Id))
             {
                 return new ResponseNotFound();
             }
 
             return AutomationHub.AutomationManager.Retry(job.Id) is null
-                ? JsonApi.Refuse("Only a failed job is run again.")
-                : new ResponseNoContent();
+                ? JsonApi.Refuse(I18N.Translate(request, "kleenestar.automation:automation.problem.job.retry"))
+                : JsonApi.Json(new { id = job.Id, uri = CoreHub.GetUri<global::KleeneStar.Automation.WWW.Automation._workspacekey_.Jobs.Index>()?.BindParameters(request.GetParameter<WorkspaceKeyParameter>())?.ToString() });
+        }
+
+        /// <summary>
+        /// Determines whether a job belongs to a workspace's page: its rule is the workspace's,
+        /// or it acted in the workspace (a rule the workspace inherits).
+        /// </summary>
+        /// <param name="job">The job.</param>
+        /// <param name="workspaceId">The workspace.</param>
+        /// <returns><see langword="true"/> when it does.</returns>
+        internal static bool Belongs(AutomationJob job, Guid workspaceId)
+        {
+            return job.WorkspaceId == workspaceId || AutomationHub.AutomationManager.GetRule(job.RuleId)?.WorkspaceId == workspaceId;
         }
     }
 }
