@@ -1,6 +1,8 @@
 using WebExpress.WebCore.WebMessage;
 using WebExpress.WebCore.Internationalization;
 using WebExpress.WebApp.WebRestApi;
+using KleeneStar.Core.WebControl;
+using KleeneStar.Core.WebRestApi;
 using KleeneStar.Model.Entities;
 using System;
 using System.Collections.Generic;
@@ -73,6 +75,16 @@ namespace KleeneStar.Automation.WebAutomation
         }
 
         /// <summary>
+        /// Returns the icon of a state, the same in the sidebar, the table and the list.
+        /// </summary>
+        /// <param name="state">The state.</param>
+        /// <returns>The icon, or null for an unknown state.</returns>
+        public static IIcon IconOf(AutomationJobState state)
+        {
+            return Items.FirstOrDefault(x => string.Equals(x.Id, Prefix + state, StringComparison.OrdinalIgnoreCase)).Icon;
+        }
+
+        /// <summary>
         /// Returns the filter of one state.
         /// </summary>
         private static (string Id, string Label, IIcon Icon, TypeColorText Color) Item(AutomationJobState state, IIcon icon)
@@ -89,15 +101,13 @@ namespace KleeneStar.Automation.WebAutomation
         /// <returns>The template of the column; its cells carry the state in lower case.</returns>
         public static IRestApiTableColumnTemplate Template(IRequest request)
         {
-            return new RestApiTableColumnTemplateChip
+            return new ValueChipTemplate(Items.Select(x => new ValueChipTemplate.Item
             {
-                Items = [.. Items.Select(x => new RestApiTableColumnTemplateItem
-                {
-                    Id = x.Id[Prefix.Length..],
-                    Text = I18N.Translate(request, x.Label),
-                    Color = x.Color.ToString().ToLowerInvariant()
-                })]
-            };
+                Id = x.Id[Prefix.Length..],
+                Text = I18N.Translate(request, x.Label),
+                Color = x.Color.ToString().ToLowerInvariant(),
+                Symbol = ChoiceIcon.ClassOf(x.Icon)
+            }));
         }
     }
 }

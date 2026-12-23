@@ -103,7 +103,7 @@ namespace KleeneStar.Automation.WebAutomation
         /// <returns>The control.</returns>
         public static IControl State(AutomationRule rule, IRequest request)
         {
-            return new ControlNode(Chip(AutomationRuleView.State(rule, request), rule.State == AutomationRuleState.Active ? "success" : "danger"));
+            return new ControlNode(Chip(AutomationRuleView.State(rule, request), rule.State == AutomationRuleState.Active ? "success" : "danger", Icon(ChoiceIcon.Of(rule.State))));
         }
 
         /// <summary>
@@ -116,7 +116,7 @@ namespace KleeneStar.Automation.WebAutomation
         {
             var text = I18N.Translate(request, $"kleenestar.automation:automation.job.state.{job.State.ToString().ToLowerInvariant()}");
 
-            return new ControlNode(Chip(text, AutomationJobFilter.ColorOf(job.State).ToString().ToLowerInvariant()));
+            return new ControlNode(Chip(text, AutomationJobFilter.ColorOf(job.State).ToString().ToLowerInvariant(), Icon(AutomationJobFilter.IconOf(job.State))));
         }
 
         /// <summary>
@@ -140,11 +140,11 @@ namespace KleeneStar.Automation.WebAutomation
                 var active = rule.State == AutomationRuleState.Active;
 
                 line.Add(Chip(string.Format(Translate("inherited.by"), from?.Name ?? string.Empty), "tag", Picture(from?.Icon) ?? Icon(new IconInheritance())));
-                line.Add(Chip(Translate(!acts ? "inherited.replaced" : active ? "inherited.acts" : "state.disabled"), acts && active ? "success" : "secondary"));
+                line.Add(Chip(Translate(!acts ? "inherited.replaced" : active ? "inherited.acts" : "state.disabled"), acts && active ? "success" : "secondary", Icon(ChoiceIcon.State(acts && active ? "active" : "disabled"))));
             }
             else
             {
-                line.Add(Chip(Translate($"modifier.{rule.AccessModifier.ToString().ToLowerInvariant()}"), "tag", Icon(new IconAccessModifier())));
+                line.Add(Chip(Translate($"modifier.{rule.AccessModifier.ToString().ToLowerInvariant()}"), "tag", Icon(ChoiceIcon.Modifier())));
             }
 
             if (rule.Sealed)

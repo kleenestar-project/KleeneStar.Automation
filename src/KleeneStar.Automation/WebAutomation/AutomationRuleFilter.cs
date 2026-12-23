@@ -8,6 +8,8 @@ using System.Linq;
 using WebExpress.WebCore.WebIcon;
 using WebExpress.WebIndex.Queries;
 using WebExpress.WebUI.WebControl;
+using KleeneStar.Core.WebControl;
+using KleeneStar.Core.WebRestApi;
 using WebExpress.WebUI.WebIcon;
 
 namespace KleeneStar.Automation.WebAutomation
@@ -92,14 +94,13 @@ namespace KleeneStar.Automation.WebAutomation
         /// <returns>The template of the column; its cells carry the state in lower case.</returns>
         public static IRestApiTableColumnTemplate StateTemplate(IRequest request)
         {
-            return new RestApiTableColumnTemplateChip
-            {
-                Items =
+            return new ValueChipTemplate
+            (
                 [
-                    new() { Id = "active", Text = I18N.Translate(request, "kleenestar.automation:automation.rule.state.active"), Color = "success" },
-                    new() { Id = "disabled", Text = I18N.Translate(request, "kleenestar.automation:automation.rule.state.disabled"), Color = "danger" }
+                    new() { Id = "active", Text = I18N.Translate(request, "kleenestar.automation:automation.rule.state.active"), Color = "success", Symbol = ChoiceIcon.ClassOf(ChoiceIcon.State("active")) },
+                    new() { Id = "disabled", Text = I18N.Translate(request, "kleenestar.automation:automation.rule.state.disabled"), Color = "danger", Symbol = ChoiceIcon.ClassOf(ChoiceIcon.State("disabled")) }
                 ]
-            };
+            );
         }
     }
 }

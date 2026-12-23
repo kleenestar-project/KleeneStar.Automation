@@ -62,7 +62,7 @@ namespace KleeneStar.Automation.WebAutomation
         {
             return context.Workspace is null
                 ? []
-                : Names(CoreHub.ApprovalManager.GetPolicies(context.Workspace.Id).Select(x => x.Name));
+                : Names(CoreHub.ApprovalManager.GetReachingPolicies(context.Workspace.Id).Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase));
         }
 
         /// <summary>

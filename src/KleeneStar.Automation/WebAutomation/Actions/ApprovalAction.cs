@@ -1,6 +1,7 @@
 using KleeneStar.Core;
 using KleeneStar.Model.Entities;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using WebExpress.WebUI.WebIcon;
 
@@ -80,16 +81,16 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 return Validate(argument, @class);
             }
 
-            var policy = Find(workspaceId, argument);
+            // an object of the class stands for those the rule will run on
+            var target = @class is null ? null : new Model.Entities.Object { WorkspaceId = @class.WorkspaceId, ClassId = @class.Id };
+            var policy = Resolve(target, workspaceId, argument, out var applies);
 
             if (policy is null)
             {
                 return $"the workspace has no approval policy '{argument.Trim()}'.";
             }
 
-            return @class is not null && policy.ClassId != @class.Id
-                ? "the policy approves objects of another class."
-                : null;
+            return target is null || applies ? null : "the policy approves objects of another class.";
         }
 
         /// <summary>
@@ -99,7 +100,8 @@ namespace KleeneStar.Automation.WebAutomation.Actions
         /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
-            var policy = Find(context.Rule.WorkspaceId, argument)
+            // a policy that does not apply is refused by the request, which says why
+            var policy = Resolve(context.Object, context.Rule.WorkspaceId, argument, out _)
                 ?? throw new InvalidOperationException($"The workspace has no approval policy '{argument?.Trim()}'.");
 
             if (CoreHub.ApprovalManager.GetApprovals(context.Object.Id).Any(x => x.PolicyId == policy.Id && x.State == ApprovalState.Pending))
@@ -111,16 +113,34 @@ namespace KleeneStar.Automation.WebAutomation.Actions
         }
 
         /// <summary>
-        /// Finds a policy of a workspace by name.
+        /// Finds the policy a rule names, the same way when the rule is checked and when it runs.
+        /// The policy that applies to the object goes first, also an inherited one: a policy of the
+        /// same name nearby may approve another class. Without one, the policy that reaches the
+        /// rule's workspace is returned.
         /// </summary>
-        /// <param name="workspaceId">The workspace.</param>
+        /// <param name="object">The object, or <see langword="null"/> when none is known.</param>
+        /// <param name="workspaceId">The rule's workspace.</param>
+        /// <param name="name">The name.</param>
+        /// <param name="applies">Whether the policy applies to the object.</param>
+        /// <returns>The policy, or <see langword="null"/>.</returns>
+        private static ApprovalPolicy Resolve(Model.Entities.Object @object, Guid workspaceId, string name, out bool applies)
+        {
+            var policy = Named(CoreHub.ApprovalManager.GetPoliciesFor(@object), name);
+
+            applies = policy is not null;
+
+            return policy ?? Named(CoreHub.ApprovalManager.GetReachingPolicies(workspaceId), name);
+        }
+
+        /// <summary>
+        /// Finds a policy by name.
+        /// </summary>
+        /// <param name="policies">The policies, the closest first.</param>
         /// <param name="name">The name.</param>
         /// <returns>The policy, or <see langword="null"/>.</returns>
-        private static ApprovalPolicy Find(Guid workspaceId, string name)
+        private static ApprovalPolicy Named(IEnumerable<ApprovalPolicy> policies, string name)
         {
-            return CoreHub.ApprovalManager
-                .GetPolicies(workspaceId)
-                .FirstOrDefault(x => string.Equals(x.Name, name?.Trim(), StringComparison.OrdinalIgnoreCase));
+            return policies.FirstOrDefault(x => string.Equals(x.Name, name?.Trim(), StringComparison.OrdinalIgnoreCase));
         }
     }
 }

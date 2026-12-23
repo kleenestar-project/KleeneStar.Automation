@@ -116,8 +116,8 @@ namespace KleeneStar.Automation.WebAutomation.Editor
 
             state.Add
             (
-                new ControlFormItemInputSelectionItem("active") { Text = _ => translate("kleenestar.automation:automation.rule.state.active"), Icon = _ => new IconCircleCheck(), Color = _ => TypeColorSelection.Success },
-                new ControlFormItemInputSelectionItem("disabled") { Text = _ => translate("kleenestar.automation:automation.rule.state.disabled"), Icon = _ => new IconCirclePause(), Color = _ => TypeColorSelection.Danger }
+                new ControlFormItemInputSelectionItem("active") { Text = _ => translate("kleenestar.automation:automation.rule.state.active"), Icon = _ => ChoiceIcon.State("active"), Color = _ => TypeColorSelection.Success },
+                new ControlFormItemInputSelectionItem("disabled") { Text = _ => translate("kleenestar.automation:automation.rule.state.disabled"), Icon = _ => ChoiceIcon.State("disabled"), Color = _ => TypeColorSelection.Danger }
             );
 
             page.Add
@@ -287,7 +287,7 @@ namespace KleeneStar.Automation.WebAutomation.Editor
 
             foreach (var item in new[] { "private", "protected", "internal", "public" })
             {
-                modifier.Add(new ControlFormItemInputSelectionItem(item) { Text = _ => translate($"kleenestar.automation:automation.rule.modifier.{item}"), Icon = _ => new IconAccessModifier(), Color = _ => TypeColorSelection.Primary });
+                modifier.Add(new ControlFormItemInputSelectionItem(item) { Text = _ => translate($"kleenestar.automation:automation.rule.modifier.{item}"), Icon = _ => ChoiceIcon.Modifier(), Color = _ => TypeColorSelection.Primary });
             }
 
             page.Add

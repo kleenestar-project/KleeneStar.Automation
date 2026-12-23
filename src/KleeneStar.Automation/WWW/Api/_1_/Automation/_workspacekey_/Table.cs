@@ -126,7 +126,7 @@ namespace KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_
                 ["trigger"] = new() { Content = AutomationRuleView.Trigger(item, request), Icon = AutomationRuleView.IconOf(item).Class },
                 ["class"] = new() { Content = AutomationRuleView.Scopes(item, request) },
                 ["state"] = new() { Content = item.State.ToString().ToLowerInvariant() },
-                ["inheritance"] = new() { Content = AutomationRuleView.Inheritance(item, workspace, request) },
+                ["inheritance"] = new() { Content = AutomationRuleView.Inheritance(item, workspace, request), Icon = KleeneStar.Core.WebControl.ChoiceIcon.ClassOf(KleeneStar.Core.WebControl.ChoiceIcon.Modifier()) },
                 ["updated"] = new() { Content = TableTemplates.Moment(item.Updated), Icon = new IconClock().Class }
             };
 
