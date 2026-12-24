@@ -104,6 +104,102 @@ namespace KleeneStar.Automation.Test.WebManager
         }
 
         /// <summary>
+        /// The collection of the linked objects counts active and confirmed relations, as every
+        /// other reader of the relations does, and leaves obsolete ones out.
+        /// </summary>
+        /// <param name="status">The status of the relation.</param>
+        /// <param name="expected">The number of linked objects.</param>
+        [Theory]
+        [InlineData(WebExpress.WebApp.WebRelation.RelationStatus.Active, 1)]
+        [InlineData(WebExpress.WebApp.WebRelation.RelationStatus.Confirmed, 1)]
+        [InlineData(WebExpress.WebApp.WebRelation.RelationStatus.Obsolete, 0)]
+        public void Linked_LeavesOutObsoleteRelations(WebExpress.WebApp.WebRelation.RelationStatus status, int expected)
+        {
+            // arrange
+            var database = nameof(Linked_LeavesOutObsoleteRelations) + status;
+            Seed(database);
+
+            var objectId = Object(database, ClassId, "Mail server down");
+            var causeId = Object(database, OtherClassId, "The cause");
+            CoreHub.ObjectRelationManager.Add(new ObjectRelation(Guid.NewGuid()) { SourceObjectId = causeId, TargetObjectId = objectId, TypeKey = "blocks", Status = status });
+
+            var context = new KleeneStar.Automation.WebAutomation.AutomationCollectionContext { Target = CoreHub.ObjectManager.GetObject(objectId), WorkspaceId = WorkspaceId, Limit = 10 };
+
+            // act
+            var linked = new KleeneStar.Automation.WebAutomation.Collections.LinkedCollection().Items(context, "");
+
+            // validation
+            Assert.Equal(expected, linked.Count());
+        }
+
+        /// <summary>
+        /// A condition that asks for ids - the relations of an object, a field - is answered anew
+        /// for every event, not with what held when the rule was first tested.
+        /// </summary>
+        /// <param name="condition">The condition, false until the object is linked and its field written.</param>
+        [Theory]
+        [InlineData("hasLink()")]
+        [InlineData("Summary ~ \"mail\" and hasLink()")]
+        [InlineData("linkedWith(Summary ~ \"cause\")")]
+        public void Raise_AsksRelationsAnew(string condition)
+        {
+            // arrange
+            var database = nameof(Raise_AsksRelationsAnew) + condition;
+            Seed(database);
+
+            var objectId = Object(database, ClassId, "Mail server down");
+            var causeId = Object(database, OtherClassId, "The cause");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "assign agent", condition: condition);
+            AutomationEvent happened(int occurrence) => new() { Trigger = AutomationTriggerManager.ObjectCreated, ObjectId = objectId, Occurrence = $"commit:{occurrence}" };
+            var relation = new ObjectRelation(Guid.NewGuid()) { SourceObjectId = causeId, TargetObjectId = objectId, TypeKey = "blocks" };
+
+            // act
+            var unlinked = AutomationHub.AutomationManager.Raise(happened(1));
+            CoreHub.ObjectRelationManager.Add(relation);
+            var linked = AutomationHub.AutomationManager.Raise(happened(2));
+            CoreHub.ObjectRelationManager.Remove(relation);
+            var unlinkedAgain = AutomationHub.AutomationManager.Raise(happened(3));
+
+            // validation
+            Assert.Equal(0, unlinked);
+            Assert.Equal(1, linked);
+            Assert.Equal(0, unlinkedAgain);
+            Assert.Single(JobsOf(rule));
+        }
+
+        /// <summary>
+        /// A condition that was valid when the rule was saved and no longer compiles, because the
+        /// relation type it names was removed, matches nothing rather than everything.
+        /// </summary>
+        /// <param name="condition">The condition, naming the type that is removed.</param>
+        /// <param name="before">The jobs queued while the type exists.</param>
+        [Theory]
+        [InlineData("hasLink(\"temporal\")", 0)]
+        [InlineData("not hasLink(\"temporal\")", 1)]
+        [InlineData("Summary ~ \"printer\" and hasLink(\"temporal\")", 0)]
+        public void Raise_BrokenConditionMatchesNothing(string condition, int before)
+        {
+            // arrange
+            var database = nameof(Raise_BrokenConditionMatchesNothing) + condition;
+            Seed(database);
+
+            ModelHub.Store(new ObjectRelationType { Id = Guid.NewGuid(), Key = "temporal", Label = "temporal", InverseLabel = "temporal" });
+
+            var objectId = Object(database, ClassId, "Mail server down");
+            Rule(AutomationTriggerManager.ObjectCreated, "assign agent", condition: condition);
+            AutomationEvent happened(int occurrence) => new() { Trigger = AutomationTriggerManager.ObjectCreated, ObjectId = objectId, Occurrence = $"commit:{occurrence}" };
+
+            // act
+            var valid = AutomationHub.AutomationManager.Raise(happened(1));
+            ModelHub.RemoveObjectRelationType("temporal");
+            var broken = AutomationHub.AutomationManager.Raise(happened(2));
+
+            // validation
+            Assert.Equal(before, valid);
+            Assert.Equal(0, broken);
+        }
+
+        /// <summary>
         /// An event queues one job per matching rule, and a second delivery of the same occurrence
         /// queues none; a rule of another trigger, another class, a failing condition or a
         /// disabled rule queues nothing.

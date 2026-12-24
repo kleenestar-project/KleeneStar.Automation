@@ -1208,9 +1208,9 @@ namespace KleeneStar.Automation.WebManager
         }
 
         /// <summary>
-        /// Returns a rule's condition as a compiled predicate, compiled once per version of the
-        /// rule - a scheduler testing it against every object of a workspace would otherwise
-        /// compile it once per object.
+        /// Returns a rule's condition as a compiled predicate. It is compiled once per version of
+        /// the rule, unless it holds ids read from the database; a caller testing many objects
+        /// asks for it once.
         /// </summary>
         /// <param name="rule">The rule.</param>
         /// <returns>The predicate.</returns>
@@ -1221,21 +1221,27 @@ namespace KleeneStar.Automation.WebManager
                 return _ => true;
             }
 
-            return _conditions.GetOrAdd((rule.Id, rule.Updated, rule.Condition), key =>
-            {
-                try
-                {
-                    var compiled = WqlFilter.Compile<ObjectEntity>(key.Condition)?.Compile();
+            var key = (rule.Id, rule.Updated, rule.Condition);
 
-                    return compiled ?? (_ => true);
-                }
-                catch (Exception)
-                {
-                    // a condition that stopped compiling - a field renamed under it - matches
-                    // nothing rather than everything
-                    return _ => false;
-                }
-            });
+            if (_conditions.TryGetValue(key, out var known))
+            {
+                return known;
+            }
+
+            try
+            {
+                // a condition that stopped compiling - a relation type removed under it - matches
+                // nothing rather than everything
+                var compiled = WqlFilter.Compile<ObjectEntity>(rule.Condition, out var bound)?.Compile() ?? (_ => false);
+
+                // linkedTo(...), within(...) and a condition on a field hold the ids read just
+                // now, which the next event may find changed
+                return bound ? compiled : _conditions.GetOrAdd(key, compiled);
+            }
+            catch (Exception)
+            {
+                return _ => false;
+            }
         }
 
         /// <summary>

@@ -233,7 +233,8 @@ namespace KleeneStar.Automation.WebAutomation.Flow
     }
 
     /// <summary>
-    /// The WQL expressions of the flows, compiled once per text.
+    /// The WQL expressions of the flows, compiled once per text unless they hold ids read from
+    /// the database.
     /// </summary>
     internal static class AutomationWql
     {
@@ -260,17 +261,23 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                 _compiled.Clear();
             }
 
-            return _compiled.GetOrAdd(wql, text =>
+            if (_compiled.TryGetValue(wql, out var known))
             {
-                try
-                {
-                    return WqlFilter.Compile<ObjectEntity>(text)?.Compile() ?? (_ => false);
-                }
-                catch (Exception)
-                {
-                    return _ => false;
-                }
-            });
+                return known;
+            }
+
+            try
+            {
+                var compiled = WqlFilter.Compile<ObjectEntity>(wql, out var bound)?.Compile() ?? (_ => false);
+
+                // a condition that holds ids read just now (linkedTo, within, a field) is asked
+                // anew every time
+                return bound ? compiled : _compiled.GetOrAdd(wql, compiled);
+            }
+            catch (Exception)
+            {
+                return _ => false;
+            }
         }
 
         /// <summary>

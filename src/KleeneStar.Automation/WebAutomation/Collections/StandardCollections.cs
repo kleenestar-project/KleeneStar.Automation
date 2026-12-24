@@ -185,8 +185,8 @@ namespace KleeneStar.Automation.WebAutomation.Collections
     }
 
     /// <summary>
-    /// <c>linked [relation type]</c> - the objects at the other end of the object's active
-    /// relations, of every type or of the named one (key or name).
+    /// <c>linked [relation type]</c> - the objects at the other end of the object's
+    /// relations that are not obsolete, of every type or of the named one (key or name).
     /// </summary>
     public sealed class LinkedCollection : IAutomationCollection
     {
@@ -225,7 +225,7 @@ namespace KleeneStar.Automation.WebAutomation.Collections
 
             foreach (var relation in CoreHub.ObjectRelationManager.GetRelations(context.Target.Id))
             {
-                if (relation.Status != WebExpress.WebApp.WebRelation.RelationStatus.Active
+                if (relation.Status == WebExpress.WebApp.WebRelation.RelationStatus.Obsolete
                     || (type is not null && !string.Equals(relation.TypeKey, type.Key, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
