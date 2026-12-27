@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using KleeneStar.Automation.WebAutomation.Editor;
 using KleeneStar.Core;
 using KleeneStar.Core.WebControl;
@@ -279,7 +280,7 @@ namespace KleeneStar.Automation.WebAutomation
             foreach (var field in fields ?? [])
             {
                 var value = values?[field.Name];
-                var text = field.Kind == TypeBlockField.Condition ? AutomationBlocks.ToExpression(value) : value?.ToString();
+                var text = field.Kind == TypeBlockField.Condition ? ConditionExpression.ToExpression(value) : value?.ToString();
 
                 if (string.IsNullOrWhiteSpace(text))
                 {

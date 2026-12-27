@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using KleeneStar.Automation.WebAutomation.Flow;
 
 namespace KleeneStar.Automation.Test.Flow
@@ -15,7 +16,7 @@ namespace KleeneStar.Automation.Test.Flow
         /// <returns>The value.</returns>
         private static object Evaluate(string text)
         {
-            var changes = new AutomationMap { ["Priority"] = new AutomationMap { ["from"] = "Low", ["to"] = "High" } };
+            var changes = new FlowMap { ["Priority"] = new FlowMap { ["from"] = "Low", ["to"] = "High" } };
             var variables = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
             {
                 ["changes"] = changes,
@@ -23,7 +24,7 @@ namespace KleeneStar.Automation.Test.Flow
                 ["estimate"] = "8"
             };
 
-            return AutomationExpression.Parse(text).Evaluate(new AutomationEvaluation(name => variables.TryGetValue(name, out var value) ? (true, value) : (false, null)));
+            return FlowExpression.Parse(text).Evaluate(new FlowEvaluation(name => variables.TryGetValue(name, out var value) ? (true, value) : (false, null)));
         }
 
         /// <summary>
@@ -63,7 +64,7 @@ namespace KleeneStar.Automation.Test.Flow
         [InlineData("split('a, b,,c', ',').size", "3")]
         public void Evaluate_ComputesTheValue(string text, string expected)
         {
-            Assert.Equal(expected, AutomationValues.ToText(Evaluate(text)));
+            Assert.Equal(expected, FlowValues.ToText(Evaluate(text)));
         }
 
         /// <summary>
@@ -79,7 +80,7 @@ namespace KleeneStar.Automation.Test.Flow
         [InlineData("1 # 2")]
         public void Parse_RefusesWhatIsNoExpression(string text)
         {
-            Assert.Throws<AutomationSyntaxException>(() => AutomationExpression.Parse(text));
+            Assert.Throws<FlowSyntaxException>(() => FlowExpression.Parse(text));
         }
 
         /// <summary>
@@ -89,14 +90,14 @@ namespace KleeneStar.Automation.Test.Flow
         [Fact]
         public void Template_ComputesItsValues()
         {
-            var template = AutomationTemplate.Parse("Raised from {{changes.Priority.from}} to {{upper(changes.Priority.to)}}.");
-            var changes = new AutomationMap { ["Priority"] = new AutomationMap { ["from"] = "Low", ["to"] = "High" } };
-            var evaluation = new AutomationEvaluation(name => name == "changes" ? (true, changes) : (false, null));
+            var template = FlowTemplate.Parse("Raised from {{changes.Priority.from}} to {{upper(changes.Priority.to)}}.");
+            var changes = new FlowMap { ["Priority"] = new FlowMap { ["from"] = "Low", ["to"] = "High" } };
+            var evaluation = new FlowEvaluation(name => name == "changes" ? (true, changes) : (false, null));
 
             Assert.True(template.IsComputed);
             Assert.Equal("Raised from Low to HIGH.", template.Render(evaluation));
-            Assert.False(AutomationTemplate.Parse("plain text").IsComputed);
-            Assert.Throws<AutomationSyntaxException>(() => AutomationTemplate.Parse("open {{ end"));
+            Assert.False(FlowTemplate.Parse("plain text").IsComputed);
+            Assert.Throws<FlowSyntaxException>(() => FlowTemplate.Parse("open {{ end"));
         }
 
         /// <summary>
@@ -106,14 +107,14 @@ namespace KleeneStar.Automation.Test.Flow
         [Fact]
         public void Check_FindsUnknownNamesAndFunctions()
         {
-            var check = new AutomationCheck();
+            var check = new FlowCheck { Roots = AutomationFlow.Roots };
 
             check.Declare("count");
 
-            Assert.Empty(AutomationExpression.Parse("object.summary = trigger.key and count > 1 and now > today").Check(check));
-            Assert.Contains("unknown name 'nobody'.", AutomationExpression.Parse("nobody = 1").Check(check));
-            Assert.Contains("unknown function 'shout'.", AutomationExpression.Parse("shout('x')").Check(check));
-            Assert.Single(AutomationExpression.Parse("upper('a', 'b')").Check(check));
+            Assert.Empty(FlowExpression.Parse("object.summary = trigger.key and count > 1 and now > today").Check(check));
+            Assert.Contains("unknown name 'nobody'.", FlowExpression.Parse("nobody = 1").Check(check));
+            Assert.Contains("unknown function 'shout'.", FlowExpression.Parse("shout('x')").Check(check));
+            Assert.Single(FlowExpression.Parse("upper('a', 'b')").Check(check));
         }
 
         /// <summary>
@@ -123,9 +124,9 @@ namespace KleeneStar.Automation.Test.Flow
         public void Evaluate_StopsARunawayComputation()
         {
             var huge = Enumerable.Range(0, 20_000).Cast<object>().ToList();
-            var evaluation = new AutomationEvaluation(name => name == "huge" ? (true, huge) : (false, null));
+            var evaluation = new FlowEvaluation(name => name == "huge" ? (true, huge) : (false, null));
 
-            Assert.Throws<InvalidOperationException>(() => AutomationExpression.Parse("huge.key").Evaluate(evaluation));
+            Assert.Throws<InvalidOperationException>(() => FlowExpression.Parse("huge.key").Evaluate(evaluation));
         }
     }
 }

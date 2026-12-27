@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using KleeneStar.Automation.WebAutomation.Flow;
 using KleeneStar.Core;
 using KleeneStar.Model.Entities;
@@ -219,7 +220,7 @@ namespace KleeneStar.Automation.WebAutomation.Collections
         /// <returns>The objects.</returns>
         public IEnumerable<object> Items(AutomationCollectionContext context, object argument)
         {
-            var name = AutomationValues.ToText(argument).Trim();
+            var name = FlowValues.ToText(argument).Trim();
             var type = name.Length == 0 ? null : Type(name) ?? throw new InvalidOperationException($"Unknown relation type '{name}'.");
             var seen = new HashSet<Guid>();
 
@@ -281,7 +282,7 @@ namespace KleeneStar.Automation.WebAutomation.Collections
         /// <returns>The problem, or <see langword="null"/>.</returns>
         public string Validate(string argument, Class @class)
         {
-            return string.IsNullOrWhiteSpace(argument) ? "write the WQL expression to look up." : AutomationWql.Validate(argument);
+            return string.IsNullOrWhiteSpace(argument) ? "write the WQL expression to look up." : FlowWql.Validate(argument);
         }
 
         /// <summary>
@@ -292,9 +293,9 @@ namespace KleeneStar.Automation.WebAutomation.Collections
         /// <returns>The objects.</returns>
         public IEnumerable<object> Items(AutomationCollectionContext context, object argument)
         {
-            var wql = AutomationValues.ToText(argument);
+            var wql = FlowValues.ToText(argument);
 
-            if (AutomationWql.Validate(wql) is { } problem)
+            if (FlowWql.Validate(wql) is { } problem)
             {
                 throw new InvalidOperationException($"The lookup is {problem}");
             }
@@ -364,7 +365,7 @@ namespace KleeneStar.Automation.WebAutomation.Collections
         {
             return argument is string text
                 ? text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                : AutomationValues.ToList(argument).Where(x => x is not null);
+                : FlowValues.ToList(argument).Where(x => x is not null);
         }
     }
 }

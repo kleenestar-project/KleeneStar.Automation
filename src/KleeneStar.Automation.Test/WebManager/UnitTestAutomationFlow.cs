@@ -422,5 +422,28 @@ namespace KleeneStar.Automation.Test.WebManager
             // a computed argument is the action's business when it runs, not when it is saved
             Assert.Empty(Problems("assign {{object.reporter.username}}"));
         }
+        /// <summary>
+        /// Tests that a name is known after a decision only when every way that goes on binds
+        /// it, and never after a loop that bound it.
+        /// </summary>
+        [Fact]
+        public void Validate_KeepsAVariableToItsBranch()
+        {
+            var database = nameof(Validate_KeepsAVariableToItsBranch);
+            Seed(database);
+
+            var @class = CoreHub.ClassManager.GetClass(ClassId);
+
+            IReadOnlyList<string> Problems(string flow) => AutomationFlow.Validate(flow, @class, WorkspaceId);
+
+            Assert.Contains("Line 4: unknown name 'x'.", Problems("if true\nlet x = 1\nend\ncomment {{x}}"));
+            Assert.Contains("Line 4: unknown name 'x'.", Problems("if true\nlet x = 1\nelse\ncomment {{x}}\nend"));
+            Assert.Contains("Line 6: unknown name 'x'.", Problems("if true\nlet x = 1\nelse\ncomment no\nend\ncomment {{x}}"));
+            Assert.Contains("Line 4: unknown name 'x'.", Problems("for each c in children\nlet x = 1\nend\ncomment {{x}}"));
+            Assert.Empty(Problems("if true\nlet x = 1\nelse\nlet x = 2\nend\ncomment {{x}}"));
+            Assert.Empty(Problems("if true\nstop\nelse\nlet x = 2\nend\ncomment {{x}}"));
+            Assert.Empty(Problems("let x = 1\nfor each c in children\ncomment {{x}}\nend\ncomment {{x}}"));
+        }
+
     }
 }

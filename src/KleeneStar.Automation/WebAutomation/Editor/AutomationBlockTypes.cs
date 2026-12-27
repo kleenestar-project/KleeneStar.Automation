@@ -1,3 +1,5 @@
+using KleeneStar.Core.WebExpression;
+using KleeneStar.Core.WebControl;
 using KleeneStar.Core.WebManager;
 using KleeneStar.Model.Entities;
 using System;
@@ -95,7 +97,7 @@ namespace KleeneStar.Automation.WebAutomation.Editor
                 input.Operands.Add(new ControlFormItemInputBlockOption($"object.{name}", name, $"{Prefix}.group.fields"));
             }
 
-            foreach (var (key, label, unary) in AutomationBlocks.Operators)
+            foreach (var (key, label, unary) in ConditionExpression.Operators)
             {
                 input.Operators.Add(new ControlFormItemInputBlockOption(key, label) { Unary = unary });
             }
@@ -120,23 +122,7 @@ namespace KleeneStar.Automation.WebAutomation.Editor
                 yield return ActionType(action, context);
             }
 
-            var @if = new ControlFormItemInputBlockType(AutomationBlocks.If, $"{Prefix}.if.label")
-            {
-                Description = $"{Prefix}.if.description",
-                Category = AutomationActionCategories.Flow,
-                Icon = new IconCodeBranch(),
-                Summary = $"{Prefix}.if.summary"
-            };
-            var then = new ControlFormItemInputBlockBranch("if", $"{Prefix}.if.branch");
-            var otherwise = new ControlFormItemInputBlockBranch("elseif", $"{Prefix}.elseif.branch") { Repeatable = true, Optional = true };
-
-            then.Fields.Add(new ControlFormItemInputBlockField("condition", $"{Prefix}.condition", TypeBlockField.Condition));
-            otherwise.Fields.Add(new ControlFormItemInputBlockField("condition", $"{Prefix}.condition", TypeBlockField.Condition));
-            @if.Branches.Add(then);
-            @if.Branches.Add(otherwise);
-            @if.Branches.Add(new ControlFormItemInputBlockBranch("else", $"{Prefix}.else.branch") { Optional = true });
-
-            yield return @if;
+            yield return FlowBlockTypes.Decision(AutomationActionCategories.Flow);
 
             var loop = new ControlFormItemInputBlockType(AutomationBlocks.ForEach, $"{Prefix}.foreach.label")
             {
@@ -160,18 +146,7 @@ namespace KleeneStar.Automation.WebAutomation.Editor
 
             yield return loop;
 
-            var let = new ControlFormItemInputBlockType(AutomationBlocks.Let, $"{Prefix}.let.label")
-            {
-                Description = $"{Prefix}.let.description",
-                Category = AutomationActionCategories.Flow,
-                Icon = new IconTag(),
-                Summary = $"{Prefix}.let.summary"
-            };
-
-            let.Fields.Add(new ControlFormItemInputBlockField("variable", $"{Prefix}.let.variable") { Required = true });
-            let.Fields.Add(new ControlFormItemInputBlockField("expression", $"{Prefix}.let.expression") { Required = true, Help = $"{Prefix}.let.expression.help" });
-
-            yield return let;
+            yield return FlowBlockTypes.Variable(AutomationActionCategories.Flow);
 
             var stop = new ControlFormItemInputBlockType(AutomationBlocks.Stop, $"{Prefix}.stop.label")
             {
@@ -223,7 +198,8 @@ namespace KleeneStar.Automation.WebAutomation.Editor
 
             return key switch
             {
-                AutomationBlocks.If or AutomationBlocks.ForEach or AutomationBlocks.Let or AutomationBlocks.Stop or AutomationBlocks.Text => translate($"{Prefix}.{key}.label"),
+                AutomationBlocks.If or AutomationBlocks.Let => translate($"kleenestar.core:flow.{key}.label"),
+                AutomationBlocks.ForEach or AutomationBlocks.Stop or AutomationBlocks.Text => translate($"{Prefix}.{key}.label"),
                 _ => translate(key ?? string.Empty)
             };
         }

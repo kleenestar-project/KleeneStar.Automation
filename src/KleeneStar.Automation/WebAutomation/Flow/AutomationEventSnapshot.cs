@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using System;
 using System.Linq;
 using System.Text.Json;
@@ -54,7 +55,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// </summary>
         /// <param name="json">The JSON, or <see langword="null"/> for a job queued without one.</param>
         /// <returns>The snapshot as a map; empty when there is none.</returns>
-        public static AutomationMap Read(string json)
+        public static FlowMap Read(string json)
         {
             if (string.IsNullOrWhiteSpace(json))
             {
@@ -63,7 +64,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
 
             try
             {
-                return AutomationJournal.FromNode(JsonNode.Parse(json)) as AutomationMap ?? [];
+                return AutomationJournal.FromNode(JsonNode.Parse(json)) as FlowMap ?? [];
             }
             catch (JsonException)
             {

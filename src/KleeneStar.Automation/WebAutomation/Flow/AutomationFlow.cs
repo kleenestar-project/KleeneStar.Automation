@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using KleeneStar.Core.WebManager;
 using KleeneStar.Model.Entities;
 using System;
@@ -125,7 +126,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
 
                             if (blocks.Count == 0 || blocks.Peek().Statement is not AutomationIfStatement open || open.Else is not null)
                             {
-                                throw new AutomationSyntaxException($"'{word}' without an open 'if'.");
+                                throw new FlowSyntaxException($"'{word}' without an open 'if'.");
                             }
 
                             blocks.Pop();
@@ -142,7 +143,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                             {
                                 if (rest.Length > 0)
                                 {
-                                    throw new AutomationSyntaxException("'else' takes nothing after it; write 'else if' for a condition.");
+                                    throw new FlowSyntaxException("'else' takes nothing after it; write 'else if' for a condition.");
                                 }
 
                                 open.Else = [];
@@ -155,7 +156,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                         case "end":
                             if (blocks.Count == 0)
                             {
-                                throw new AutomationSyntaxException("'end' without an open 'if' or 'for each'.");
+                                throw new FlowSyntaxException("'end' without an open 'if' or 'for each'.");
                             }
 
                             blocks.Pop().Statement.EndLine = number;
@@ -171,7 +172,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
 
                             if (blocks.Count(x => x.Statement is AutomationForEachStatement) > MaxLoopDepth)
                             {
-                                throw new AutomationSyntaxException($"loops nest at most {MaxLoopDepth} deep.");
+                                throw new FlowSyntaxException($"loops nest at most {MaxLoopDepth} deep.");
                             }
 
                             break;
@@ -182,7 +183,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
 
                             if (!IsName(name))
                             {
-                                throw new AutomationSyntaxException("write 'let name = expression'.");
+                                throw new FlowSyntaxException("write 'let name = expression'.");
                             }
 
                             Current().Add(new AutomationLetStatement(number, name, Expression(rest[(equals + 1)..], "let")));
@@ -195,18 +196,18 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                                 "" or "done" => AutomationStopKind.Done,
                                 "skip" or "skipped" => AutomationStopKind.Skip,
                                 "fail" or "failed" => AutomationStopKind.Fail,
-                                _ => throw new AutomationSyntaxException("write 'stop', 'stop skip <reason>' or 'stop fail <reason>'.")
+                                _ => throw new FlowSyntaxException("write 'stop', 'stop skip <reason>' or 'stop fail <reason>'.")
                             };
 
-                            Current().Add(new AutomationStopStatement(number, kind, AutomationTemplate.Parse(message)));
+                            Current().Add(new AutomationStopStatement(number, kind, FlowTemplate.Parse(message)));
                             break;
 
                         default:
-                            Current().Add(new AutomationActionStatement(number, word, rest, AutomationTemplate.Parse(rest)));
+                            Current().Add(new AutomationActionStatement(number, word, rest, FlowTemplate.Parse(rest)));
                             break;
                     }
                 }
-                catch (AutomationSyntaxException ex)
+                catch (FlowSyntaxException ex)
                 {
                     problems.Add($"Line {number}: {ex.Message}");
                 }
@@ -219,6 +220,14 @@ namespace KleeneStar.Automation.WebAutomation.Flow
 
             return new AutomationFlow(root, problems);
         }
+
+        /// <summary>
+        /// The names every flow knows.
+        /// </summary>
+        public static readonly IReadOnlySet<string> Roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "object", "target", "trigger", "changes", "transition", "comment", "approval", "data", "actor", "rule", "workspace"
+        };
 
         /// <summary>
         /// Validates a flow against the catalogs and the class a rule is narrowed to.
@@ -237,8 +246,9 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                 problems.Add("The rule performs no action.");
             }
 
-            var check = new AutomationCheck
+            var check = new FlowCheck
             {
+                Roots = Roots,
                 FieldNames = @class is null
                     ? null
                     : new HashSet<string>(ClassFields.Active(@class.Id).Select(x => x.Name), StringComparer.OrdinalIgnoreCase)
@@ -252,7 +262,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// <summary>
         /// Validates the statements of a block.
         /// </summary>
-        private static void ValidateBlock(IEnumerable<AutomationStatement> statements, AutomationCheck check, Class @class, Guid workspaceId, List<string> problems)
+        private static void ValidateBlock(IEnumerable<AutomationStatement> statements, FlowCheck check, Class @class, Guid workspaceId, List<string> problems)
         {
             void Add(int line, IEnumerable<string> found)
             {
@@ -287,15 +297,44 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                         break;
 
                     case AutomationIfStatement @if:
+                        var before = check.Variables;
+                        HashSet<string> after = null;
+
+                        // each branch starts with what was bound before the decision, not with
+                        // what its siblings bind
+                        void Way(IReadOnlyList<AutomationStatement> body)
+                        {
+                            ValidateBlock(body, check, @class, workspaceId, problems);
+
+                            // a way that stops never reaches the statements after the decision
+                            if (!body.Any(x => x is AutomationStopStatement))
+                            {
+                                if (after is null)
+                                {
+                                    after = new HashSet<string>(check.Variables, StringComparer.OrdinalIgnoreCase);
+                                }
+                                else
+                                {
+                                    after.IntersectWith(check.Variables);
+                                }
+                            }
+
+                            check.Restore(before);
+                        }
+
                         foreach (var branch in @if.Branches)
                         {
                             Add(branch.Line, branch.Condition?.Check(check) ?? []);
-                            ValidateBlock(branch.Body, check, @class, workspaceId, problems);
+                            Way(branch.Body);
                         }
 
                         if (@if.Else is not null)
                         {
-                            ValidateBlock(@if.Else, check, @class, workspaceId, problems);
+                            Way(@if.Else);
+
+                            // only what every way binds is known afterwards; without 'else' the
+                            // flow may take none of them
+                            check.Restore(after ?? (IEnumerable<string>)before);
                         }
 
                         break;
@@ -322,9 +361,9 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                             {
                                 try
                                 {
-                                    Add(loop.Line, AutomationExpression.Parse(loop.Argument).Check(check));
+                                    Add(loop.Line, FlowExpression.Parse(loop.Argument).Check(check));
                                 }
-                                catch (AutomationSyntaxException ex)
+                                catch (FlowSyntaxException ex)
                                 {
                                     problems.Add($"Line {loop.Line}: {ex.Message}");
                                 }
@@ -348,30 +387,34 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                             {
                                 var filter = SafeTemplate(loop.Filter, loop.Line, problems);
 
-                                if (filter is { IsComputed: false } && AutomationWql.Validate(loop.Filter) is { } invalid)
+                                if (filter is { IsComputed: false } && FlowWql.Validate(loop.Filter) is { } invalid)
                                 {
                                     problems.Add($"Line {loop.Line}: the filter is {invalid}");
                                 }
                             }
                         }
 
-                        if (check.Knows(loop.Variable) && AutomationCheck.Roots.Contains(loop.Variable))
+                        if (check.Knows(loop.Variable) && Roots.Contains(loop.Variable))
                         {
                             problems.Add($"Line {loop.Line}: '{loop.Variable}' is a name of the flow; choose another.");
                         }
+
+                        var outside = check.Variables;
 
                         check.Declare(loop.Variable);
 
                         // over objects the actions act on the item, whose class is known only when
                         // the loop runs: they are checked as those of a rule over every class
                         ValidateBlock(loop.Body, check, collection?.YieldsObjects == true ? null : @class, workspaceId, problems);
-                        check.Forget(loop.Variable);
+
+                        // a loop may run over nothing: what it binds is not known after it
+                        check.Restore(outside);
                         break;
 
                     case AutomationLetStatement let:
                         Add(let.Line, let.Expression.Check(check));
 
-                        if (AutomationCheck.Roots.Contains(let.Variable))
+                        if (Roots.Contains(let.Variable))
                         {
                             problems.Add($"Line {let.Line}: '{let.Variable}' is a name of the flow; choose another.");
                         }
@@ -400,7 +443,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
             {
                 return read();
             }
-            catch (AutomationSyntaxException ex)
+            catch (FlowSyntaxException ex)
             {
                 problems.Add($"Line {line}: {ex.Message}");
 
@@ -411,13 +454,13 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// <summary>
         /// Reads a template, recording a syntax problem instead of throwing.
         /// </summary>
-        private static AutomationTemplate SafeTemplate(string text, int line, List<string> problems)
+        private static FlowTemplate SafeTemplate(string text, int line, List<string> problems)
         {
             try
             {
-                return AutomationTemplate.Parse(text);
+                return FlowTemplate.Parse(text);
             }
-            catch (AutomationSyntaxException ex)
+            catch (FlowSyntaxException ex)
             {
                 problems.Add($"Line {line}: {ex.Message}");
 
@@ -437,7 +480,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
 
             if (!each.Equals("each", StringComparison.OrdinalIgnoreCase) || !IsName(name) || !@in.Equals("in", StringComparison.OrdinalIgnoreCase) || collection.Length == 0)
             {
-                throw new AutomationSyntaxException("write 'for each name in collection'.");
+                throw new FlowSyntaxException("write 'for each name in collection'.");
             }
 
             string filter = null;
@@ -460,14 +503,14 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// <summary>
         /// Reads the expression of a statement.
         /// </summary>
-        private static AutomationExpression Expression(string text, string statement)
+        private static FlowExpression Expression(string text, string statement)
         {
             if (string.IsNullOrWhiteSpace(text))
             {
-                throw new AutomationSyntaxException($"'{statement}' needs an expression.");
+                throw new FlowSyntaxException($"'{statement}' needs an expression.");
             }
 
-            return AutomationExpression.Parse(text);
+            return FlowExpression.Parse(text);
         }
 
         /// <summary>
@@ -537,7 +580,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
     /// <param name="key">The action key.</param>
     /// <param name="argument">The argument as written.</param>
     /// <param name="template">The argument as a template.</param>
-    public sealed class AutomationActionStatement(int line, string key, string argument, AutomationTemplate template) : AutomationStatement(line)
+    public sealed class AutomationActionStatement(int line, string key, string argument, FlowTemplate template) : AutomationStatement(line)
     {
         /// <summary>
         /// Gets the action key.
@@ -552,7 +595,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// <summary>
         /// Gets the argument as a template.
         /// </summary>
-        public AutomationTemplate Template => template;
+        public FlowTemplate Template => template;
     }
 
     /// <summary>
@@ -560,7 +603,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
     /// </summary>
     /// <param name="line">The line of the <c>if</c> or <c>else if</c>.</param>
     /// <param name="condition">The condition.</param>
-    public sealed class AutomationBranch(int line, AutomationExpression condition)
+    public sealed class AutomationBranch(int line, FlowExpression condition)
     {
         /// <summary>
         /// Gets the line.
@@ -570,7 +613,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// <summary>
         /// Gets the condition.
         /// </summary>
-        public AutomationExpression Condition => condition;
+        public FlowExpression Condition => condition;
 
         /// <summary>
         /// Gets the statements of the branch.
@@ -644,7 +687,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
     /// <param name="line">The line.</param>
     /// <param name="variable">The name.</param>
     /// <param name="expression">The expression.</param>
-    public sealed class AutomationLetStatement(int line, string variable, AutomationExpression expression) : AutomationStatement(line)
+    public sealed class AutomationLetStatement(int line, string variable, FlowExpression expression) : AutomationStatement(line)
     {
         /// <summary>
         /// Gets the name.
@@ -654,7 +697,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// <summary>
         /// Gets the expression.
         /// </summary>
-        public AutomationExpression Expression => expression;
+        public FlowExpression Expression => expression;
     }
 
     /// <summary>
@@ -678,7 +721,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
     /// <param name="line">The line.</param>
     /// <param name="kind">How the job ends.</param>
     /// <param name="message">The message.</param>
-    public sealed class AutomationStopStatement(int line, AutomationStopKind kind, AutomationTemplate message) : AutomationStatement(line)
+    public sealed class AutomationStopStatement(int line, AutomationStopKind kind, FlowTemplate message) : AutomationStatement(line)
     {
         /// <summary>
         /// Gets how the job ends.
@@ -688,6 +731,6 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// <summary>
         /// Gets the message.
         /// </summary>
-        public AutomationTemplate Message => message;
+        public FlowTemplate Message => message;
     }
 }

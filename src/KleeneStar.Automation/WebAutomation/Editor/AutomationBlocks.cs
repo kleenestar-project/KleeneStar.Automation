@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using KleeneStar.Automation.WebAutomation.Flow;
 using System;
 using System.Collections.Generic;
@@ -50,45 +51,6 @@ namespace KleeneStar.Automation.WebAutomation.Editor
 
         /// <summary>The field of an action without a form: its whole argument.</summary>
         public const string ArgumentField = "argument";
-
-        /// <summary>
-        /// The operators of a rule, by the key the editor stores: how each is written as an
-        /// expression and whether it takes a value.
-        /// </summary>
-        public static readonly IReadOnlyList<(string Key, string Label, bool Unary)> Operators =
-        [
-            ("eq", "kleenestar.automation:automation.editor.op.eq", false),
-            ("ne", "kleenestar.automation:automation.editor.op.ne", false),
-            ("contains", "kleenestar.automation:automation.editor.op.contains", false),
-            ("notcontains", "kleenestar.automation:automation.editor.op.notcontains", false),
-            ("startswith", "kleenestar.automation:automation.editor.op.startswith", false),
-            ("endswith", "kleenestar.automation:automation.editor.op.endswith", false),
-            ("lt", "kleenestar.automation:automation.editor.op.lt", false),
-            ("le", "kleenestar.automation:automation.editor.op.le", false),
-            ("gt", "kleenestar.automation:automation.editor.op.gt", false),
-            ("ge", "kleenestar.automation:automation.editor.op.ge", false),
-            ("empty", "kleenestar.automation:automation.editor.op.empty", true),
-            ("notempty", "kleenestar.automation:automation.editor.op.notempty", true)
-        ];
-
-        private static readonly Dictionary<string, string> Comparisons = new(StringComparer.Ordinal)
-        {
-            ["="] = "eq",
-            ["!="] = "ne",
-            ["<"] = "lt",
-            ["<="] = "le",
-            [">"] = "gt",
-            [">="] = "ge"
-        };
-
-        private static readonly Dictionary<string, string> Functions = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["contains"] = "contains",
-            ["startsWith"] = "startswith",
-            ["endsWith"] = "endswith"
-        };
-
-        private static readonly Regex Number = new(@"^-?\d+(\.\d+)?$", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// Reads the text of a flow as a tree of blocks.
@@ -165,78 +127,6 @@ namespace KleeneStar.Automation.WebAutomation.Editor
             writer.Write(blocks, 0, string.Empty);
 
             return new AutomationBlockFlow(writer.Text, writer.Lines, writer.Problems);
-        }
-
-        /// <summary>
-        /// Writes a condition of the editor as an expression.
-        /// </summary>
-        /// <param name="condition">The condition: rules or an expression.</param>
-        /// <returns>The expression; <c>true</c> for a condition without rules.</returns>
-        public static string ToExpression(JsonNode condition)
-        {
-            if (condition is not JsonObject value)
-            {
-                return condition is JsonValue text && text.TryGetValue<string>(out var raw) && !string.IsNullOrWhiteSpace(raw) ? raw.Trim() : "true";
-            }
-
-            if (string.Equals(Str(value["mode"]), "expression", StringComparison.OrdinalIgnoreCase))
-            {
-                var expression = Str(value["expression"]).Trim();
-
-                return expression.Length == 0 ? "true" : expression;
-            }
-
-            var any = string.Equals(Str(value["match"]), "any", StringComparison.OrdinalIgnoreCase);
-            var terms = (value["rules"] as JsonArray ?? [])
-                .OfType<JsonObject>()
-                .Select(Term)
-                .Where(x => x is not null)
-                .ToList();
-
-            return terms.Count == 0 ? "true" : string.Join(any ? " or " : " and ", terms);
-        }
-
-        /// <summary>
-        /// Reads an expression as a condition of the editor: rules where it is a chain of
-        /// comparisons, the expression itself otherwise.
-        /// </summary>
-        /// <param name="expression">The expression.</param>
-        /// <returns>The condition.</returns>
-        public static JsonObject ToCondition(AutomationExpression expression)
-        {
-            var root = expression?.Root;
-            var any = root is BinaryNode { Operator: "or" };
-            var terms = new List<AutomationNode>();
-
-            if (root is not null)
-            {
-                Flatten(root, any ? "or" : "and", terms);
-            }
-
-            var rules = new JsonArray();
-
-            foreach (var term in terms)
-            {
-                var rule = Rule(term);
-
-                if (rule is null)
-                {
-                    rules = null;
-                    break;
-                }
-
-                rules.Add(rule);
-            }
-
-            // a literal true is the condition without rules the editor writes
-            if (root is LiteralNode { Value: true })
-            {
-                rules = [];
-            }
-
-            return rules is null
-                ? new JsonObject { ["mode"] = "expression", ["match"] = "all", ["rules"] = new JsonArray(), ["expression"] = expression?.Text ?? string.Empty }
-                : new JsonObject { ["mode"] = "rules", ["match"] = any ? "any" : "all", ["rules"] = rules, ["expression"] = string.Empty };
         }
 
         /// <summary>
@@ -329,7 +219,7 @@ namespace KleeneStar.Automation.WebAutomation.Editor
                 .Append(statement.Else is not null ? statement.ElseLine : statement.EndLine)
                 .ToList();
             var branches = statement.Branches
-                .Select((branch, index) => Branch(index == 0 ? "if" : "elseif", new JsonObject { ["condition"] = ToCondition(branch.Condition) }, branch.Body, reader, ends[index]))
+                .Select((branch, index) => Branch(index == 0 ? "if" : "elseif", new JsonObject { ["condition"] = ConditionExpression.ToCondition(branch.Condition) }, branch.Body, reader, ends[index]))
                 .ToList();
 
             if (statement.Else is not null)
@@ -386,134 +276,6 @@ namespace KleeneStar.Automation.WebAutomation.Editor
         private static JsonObject TextBlock(string lines)
         {
             return Block(Text, new JsonObject { ["lines"] = lines });
-        }
-
-        /// <summary>
-        /// Collects the terms of a chain of one operator.
-        /// </summary>
-        private static void Flatten(AutomationNode node, string op, List<AutomationNode> terms)
-        {
-            if (node is BinaryNode binary && binary.Operator == op)
-            {
-                Flatten(binary.Left, op, terms);
-                Flatten(binary.Right, op, terms);
-
-                return;
-            }
-
-            terms.Add(node);
-        }
-
-        /// <summary>
-        /// Reads a term as a rule, or returns <see langword="null"/> for a term no rule can say.
-        /// </summary>
-        private static JsonObject Rule(AutomationNode term)
-        {
-            switch (term)
-            {
-                case BinaryNode binary when Comparisons.TryGetValue(binary.Operator, out var op)
-                    && Path(binary.Left) is { } left && Literal(binary.Right) is { } right:
-                    return NewRule(left, op, right);
-
-                case CallNode call when call.Arguments.Count == 1 && Path(call.Arguments[0]) is { } operand
-                    && (call.Function.Equals("isEmpty", StringComparison.OrdinalIgnoreCase) || call.Function.Equals("isNotEmpty", StringComparison.OrdinalIgnoreCase)):
-                    return NewRule(operand, call.Function.Equals("isEmpty", StringComparison.OrdinalIgnoreCase) ? "empty" : "notempty", string.Empty);
-
-                case CallNode call when call.Arguments.Count == 2 && Functions.TryGetValue(call.Function, out var function)
-                    && Path(call.Arguments[0]) is { } subject && Literal(call.Arguments[1]) is { } value:
-                    return NewRule(subject, function, value);
-
-                case UnaryNode { Operator: "not", Operand: CallNode call } when call.Arguments.Count == 2
-                    && call.Function.Equals("contains", StringComparison.OrdinalIgnoreCase)
-                    && Path(call.Arguments[0]) is { } subject && Literal(call.Arguments[1]) is { } value:
-                    return NewRule(subject, "notcontains", value);
-
-                default:
-                    return null;
-            }
-        }
-
-        /// <summary>
-        /// Returns a rule.
-        /// </summary>
-        private static JsonObject NewRule(string left, string op, string right)
-        {
-            return new JsonObject { ["left"] = left, ["op"] = op, ["right"] = right };
-        }
-
-        /// <summary>
-        /// Writes a rule as a term, or returns <see langword="null"/> for a rule without operand.
-        /// </summary>
-        private static string Term(JsonObject rule)
-        {
-            var left = Str(rule["left"]).Trim();
-            var op = Str(rule["op"]).Trim().ToLowerInvariant();
-            var right = Quote(Str(rule["right"]));
-
-            if (left.Length == 0)
-            {
-                return null;
-            }
-
-            return op switch
-            {
-                "ne" => $"{left} != {right}",
-                "lt" => $"{left} < {right}",
-                "le" => $"{left} <= {right}",
-                "gt" => $"{left} > {right}",
-                "ge" => $"{left} >= {right}",
-                "contains" => $"contains({left}, {right})",
-                "notcontains" => $"not contains({left}, {right})",
-                "startswith" => $"startsWith({left}, {right})",
-                "endswith" => $"endsWith({left}, {right})",
-                "empty" => $"isEmpty({left})",
-                "notempty" => $"isNotEmpty({left})",
-                _ => $"{left} = {right}"
-            };
-        }
-
-        /// <summary>
-        /// Reads a path of names and members, such as <c>object.assignee.username</c>.
-        /// </summary>
-        private static string Path(AutomationNode node)
-        {
-            return node switch
-            {
-                NameNode name => name.Name,
-                MemberNode member when Path(member.Target) is { } target => $"{target}.{member.Member}",
-                _ => null
-            };
-        }
-
-        /// <summary>
-        /// Reads a literal as the text a rule shows; a text that would be written back as
-        /// another type (a number in quotes) is no rule's value.
-        /// </summary>
-        private static string Literal(AutomationNode node)
-        {
-            return node switch
-            {
-                LiteralNode { Value: string text } when !Number.IsMatch(text) && text is not ("true" or "false") => text,
-                LiteralNode { Value: decimal number } => number.ToString(CultureInfo.InvariantCulture),
-                LiteralNode { Value: bool flag } => flag ? "true" : "false",
-                _ => null
-            };
-        }
-
-        /// <summary>
-        /// Writes the value of a rule as a literal: a number or a truth value as itself, any
-        /// other text in quotes.
-        /// </summary>
-        private static string Quote(string value)
-        {
-            var text = value.Trim();
-
-            if (Number.IsMatch(text) || text is "true" or "false")
-            {
-                return text;
-            }
-
-            return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n") + "\"";
         }
 
         /// <summary>
@@ -595,7 +357,7 @@ namespace KleeneStar.Automation.WebAutomation.Editor
                             foreach (var branch in branches)
                             {
                                 var key = Str(branch["key"]);
-                                var condition = ToExpression((branch["fields"] as JsonObject)?["condition"]);
+                                var condition = ConditionExpression.ToExpression((branch["fields"] as JsonObject)?["condition"]);
 
                                 if (key == "else")
                                 {

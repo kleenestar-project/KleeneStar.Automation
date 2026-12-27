@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using KleeneStar.Core;
 using KleeneStar.Model.Entities;
 using System;
@@ -47,7 +48,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         private readonly AutomationJournal _journal;
         private readonly Dictionary<string, object> _variables = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<AutomationJobStep> _pending = [];
-        private readonly AutomationMap _event;
+        private readonly FlowMap _event;
         private readonly int _legacyCompleted;
         private int _ordinal;
         private int _executed;
@@ -253,7 +254,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
 
                 for (var i = 0; i < statement.Branches.Count; i++)
                 {
-                    if (AutomationValues.IsTrue(statement.Branches[i].Condition.Evaluate(evaluation)))
+                    if (FlowValues.IsTrue(statement.Branches[i].Condition.Evaluate(evaluation)))
                     {
                         chosen = i;
                         break;
@@ -275,7 +276,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                         : $"No condition holds; the 'else' on line {statement.ElseLine} runs.");
             }
 
-            var branch = (int)(AutomationValues.ToNumber(recorded) ?? -1);
+            var branch = (int)(FlowValues.ToNumber(recorded) ?? -1);
 
             if (branch >= 0 && branch < statement.Branches.Count)
             {
@@ -331,8 +332,8 @@ namespace KleeneStar.Automation.WebAutomation.Flow
             }
 
             object argument = collection.ExpressionArgument
-                ? AutomationExpression.Parse(statement.Argument).Evaluate(evaluation)
-                : AutomationTemplate.Parse(statement.Argument).Render(evaluation);
+                ? FlowExpression.Parse(statement.Argument).Evaluate(evaluation)
+                : FlowTemplate.Parse(statement.Argument).Render(evaluation);
 
             var context = new AutomationCollectionContext
             {
@@ -346,7 +347,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
 
             if (statement.Filter is not null)
             {
-                var predicate = AutomationWql.Compile(AutomationTemplate.Parse(statement.Filter).Render(evaluation));
+                var predicate = FlowWql.Compile(FlowTemplate.Parse(statement.Filter).Render(evaluation));
 
                 items = items.Where(x => x is ObjectEntity o && predicate(o));
             }
@@ -374,7 +375,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                 _journal.Set(path, value);
 
                 Log(path, statement.Line, "let", frame.TargetId ?? _run.Job.ObjectId, AutomationStepOutcome.Decided,
-                    $"{statement.Variable} = {Shorten(AutomationValues.ToText(value), 200)}");
+                    $"{statement.Variable} = {Shorten(FlowValues.ToText(value), 200)}");
 
                 // the value read again from the journal, so a first run and a resumed one see
                 // the same: entities as references, numbers as numbers
@@ -406,9 +407,9 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// <summary>
         /// Builds what an expression may read at a statement.
         /// </summary>
-        private AutomationEvaluation Evaluation(Frame frame, ObjectEntity @object)
+        private FlowEvaluation Evaluation(Frame frame, ObjectEntity @object)
         {
-            return new AutomationEvaluation(name => Resolve(name, frame, @object))
+            return new FlowEvaluation(name => Resolve(name, frame, @object))
             {
                 WorkspaceId = @object?.WorkspaceId ?? _run.Rule.WorkspaceId
             };
@@ -432,7 +433,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                 return (true, variable);
             }
 
-            var data = _event.GetValueOrDefault("data") as AutomationMap ?? [];
+            var data = _event.GetValueOrDefault("data") as FlowMap ?? [];
 
             switch (name.ToLowerInvariant())
             {
@@ -443,7 +444,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                     return (true, frame.TargetId is Guid targetId ? CoreHub.ObjectManager.GetObject(targetId) : @object);
 
                 case "trigger":
-                    var trigger = new AutomationMap
+                    var trigger = new FlowMap
                     {
                         ["key"] = _event.GetValueOrDefault("trigger") ?? _run.Job.Trigger,
                         ["subjects"] = _event.GetValueOrDefault("subjects") ?? new List<object>(),
@@ -458,7 +459,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                 case "transition":
                 case "comment":
                 case "approval":
-                    return (true, data.GetValueOrDefault(name) ?? new AutomationMap());
+                    return (true, data.GetValueOrDefault(name) ?? new FlowMap());
 
                 case "data":
                     return (true, data);
@@ -467,7 +468,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                     return (true, Actor());
 
                 case "rule":
-                    return (true, new AutomationMap
+                    return (true, new FlowMap
                     {
                         ["id"] = _run.Rule.Id.ToString(),
                         ["name"] = _run.Rule.Name,
@@ -486,7 +487,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
         /// </summary>
         private Identity Actor()
         {
-            return Guid.TryParse(AutomationValues.ToText(_event.GetValueOrDefault("actor")), out var id) && id != Guid.Empty
+            return Guid.TryParse(FlowValues.ToText(_event.GetValueOrDefault("actor")), out var id) && id != Guid.Empty
                 ? CoreHub.IdentityManager.GetIdentity(id)
                 : null;
         }

@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using KleeneStar.Automation.WebAutomation;
 using KleeneStar.Automation.WebAutomation.Actions;
 using KleeneStar.Automation.WebAutomation.Editor;
@@ -191,7 +192,7 @@ namespace KleeneStar.Automation.Test.Flow
         [InlineData("object.code = \"12\"", "expression", "all", 0)]
         public void ConditionsReadAsRulesWhereTheyCan(string expression, string mode, string match, int count)
         {
-            var condition = AutomationBlocks.ToCondition(AutomationExpression.Parse(expression));
+            var condition = ConditionExpression.ToCondition(FlowExpression.Parse(expression));
 
             Assert.Equal(mode, condition["mode"].GetValue<string>());
             Assert.Equal(match, condition["match"].GetValue<string>());
@@ -219,9 +220,9 @@ namespace KleeneStar.Automation.Test.Flow
                     { "left": "", "op": "eq", "right": "ignored" } ] }
                 """);
 
-            Assert.Equal("object.estimate >= 5 or comment.internal = true or not contains(object.summary, \"say \\\"hi\\\"\") or isEmpty(object.priority)", AutomationBlocks.ToExpression(condition));
-            Assert.Equal("true", AutomationBlocks.ToExpression(JsonNode.Parse("""{ "mode": "rules", "rules": [] }""")));
-            Assert.Equal("x > 1", AutomationBlocks.ToExpression(JsonNode.Parse("""{ "mode": "expression", "expression": " x > 1 " }""")));
+            Assert.Equal("object.estimate >= 5 or comment.internal = true or not contains(object.summary, \"say \\\"hi\\\"\") or isEmpty(object.priority)", ConditionExpression.ToExpression(condition));
+            Assert.Equal("true", ConditionExpression.ToExpression(JsonNode.Parse("""{ "mode": "rules", "rules": [] }""")));
+            Assert.Equal("x > 1", ConditionExpression.ToExpression(JsonNode.Parse("""{ "mode": "expression", "expression": " x > 1 " }""")));
         }
 
         /// <summary>

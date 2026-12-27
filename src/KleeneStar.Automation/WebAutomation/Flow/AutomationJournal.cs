@@ -1,3 +1,4 @@
+using KleeneStar.Core.WebExpression;
 using KleeneStar.Core;
 using KleeneStar.Model.Entities;
 using System;
@@ -160,7 +161,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                 Identity identity => new JsonObject { ["$identity"] = identity.Id.ToString() },
                 Workspace workspace => new JsonObject { ["$workspace"] = workspace.Id.ToString() },
                 Class @class => new JsonObject { ["$class"] = @class.Id.ToString() },
-                AutomationMap map => new JsonObject(map.Select(x => new KeyValuePair<string, JsonNode>(x.Key, ToNode(x.Value)))),
+                FlowMap map => new JsonObject(map.Select(x => new KeyValuePair<string, JsonNode>(x.Key, ToNode(x.Value)))),
                 IEnumerable<object> list => new JsonArray([.. list.Select(ToNode)]),
                 _ => JsonValue.Create(value.ToString())
             };
@@ -206,7 +207,7 @@ namespace KleeneStar.Automation.WebAutomation.Flow
                     };
 
                 case JsonObject @object:
-                    var map = new AutomationMap();
+                    var map = new FlowMap();
 
                     foreach (var (key, value) in @object)
                     {
