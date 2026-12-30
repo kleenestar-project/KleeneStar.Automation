@@ -817,7 +817,20 @@ namespace KleeneStar.Automation.WebManager
         private static bool AppliesTo(AutomationRule rule, ObjectEntity @object)
         {
             return IsActiveFor(rule, @object)
-                && AutomationInheritance.ActsIn(rule, CoreHub.WorkspaceManager.GetWorkspace(@object.WorkspaceId));
+                && MayActIn(rule, @object.WorkspaceId);
+        }
+
+        /// <summary>
+        /// Determines whether a rule acts in a workspace right now. The content of an archived one
+        /// is read-only, for a job that was queued before as well.
+        /// </summary>
+        /// <param name="rule">The rule.</param>
+        /// <param name="workspaceId">The workspace.</param>
+        /// <returns><see langword="true"/> when it may change the workspace's objects.</returns>
+        private static bool MayActIn(AutomationRule rule, Guid workspaceId)
+        {
+            return !WorkspaceArchive.IsArchived(workspaceId)
+                && AutomationInheritance.ActsIn(rule, CoreHub.WorkspaceManager.GetWorkspace(workspaceId));
         }
 
         /// <summary>
@@ -925,7 +938,7 @@ namespace KleeneStar.Automation.WebManager
             {
                 if (!reach.TryGetValue(target.WorkspaceId, out var acts))
                 {
-                    reach[target.WorkspaceId] = acts = AutomationInheritance.ActsIn(rule, CoreHub.WorkspaceManager.GetWorkspace(target.WorkspaceId));
+                    reach[target.WorkspaceId] = acts = MayActIn(rule, target.WorkspaceId);
                 }
 
                 return acts;
@@ -1156,8 +1169,8 @@ namespace KleeneStar.Automation.WebManager
             var objects = new List<ObjectEntity>();
             var covered = new Dictionary<Guid, bool>();
 
-            // the rule's workspace and every derived one it acts in
-            foreach (var workspace in AutomationInheritance.Workspaces(rule).Where(x => workspaceId is null || x.Id == workspaceId))
+            // the rule's workspace and every derived one it acts in; an archived one is read-only
+            foreach (var workspace in AutomationInheritance.Workspaces(rule).Where(x => x.State == WorkspaceState.Active && (workspaceId is null || x.Id == workspaceId)))
             {
                 var query = new Query<ObjectEntity>().WhereEquals(x => x.WorkspaceId, workspace.Id);
 

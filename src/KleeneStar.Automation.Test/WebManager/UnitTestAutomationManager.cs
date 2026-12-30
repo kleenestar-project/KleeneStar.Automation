@@ -276,6 +276,34 @@ namespace KleeneStar.Automation.Test.WebManager
         }
 
         /// <summary>
+        /// Checks that a job queued before the workspace was archived changes nothing any more.
+        /// </summary>
+        [Fact]
+        public void ProcessDue_InAnArchivedWorkspace_ChangesNothing()
+        {
+            // arrange
+            var database = nameof(ProcessDue_InAnArchivedWorkspace_ChangesNothing);
+            Seed(database);
+            var objectId = Object(database, ClassId, "Outage");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "assign agent");
+            var manager = AutomationHub.AutomationManager;
+            manager.Raise(new AutomationEvent { Trigger = rule.Trigger, ObjectId = objectId, Occurrence = "commit:archive" });
+
+            using (var db = AutomationHubFixture.CreateDbContext(database))
+            {
+                db.Workspaces.Single(x => x.Id == WorkspaceId).State = WorkspaceState.Archived;
+                db.SaveChanges();
+            }
+
+            // act
+            manager.ProcessDue();
+
+            // validation
+            Assert.Equal(AutomationJobState.Skipped, Assert.Single(JobsOf(rule)).State);
+            Assert.Null(CoreHub.ObjectManager.GetObject(objectId).AssigneeId);
+        }
+
+        /// <summary>
         /// Checks that a class change during an action stops the remaining actions of a scoped rule.
         /// </summary>
         [Fact]
