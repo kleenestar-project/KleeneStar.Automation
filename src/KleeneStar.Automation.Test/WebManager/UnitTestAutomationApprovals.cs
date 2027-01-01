@@ -1,3 +1,4 @@
+using KleeneStar.Automation.WebAutomation.Actions;
 using KleeneStar.Core.WebApproval;
 using KleeneStar.Automation.WebAutomation;
 using KleeneStar.Automation.WebManager;
@@ -193,5 +194,59 @@ namespace KleeneStar.Automation.Test.WebManager
             Assert.Contains(AutomationHub.AutomationManager.Validate(new AutomationRule { Name = "no", WorkspaceId = WorkspaceId, Trigger = AutomationTriggerManager.ObjectCreated, Actions = "approval nonexistent" }), x => x.StartsWith("Line 1:", StringComparison.Ordinal));
         }
 
+        /// <summary>
+        /// A policy of the same name for another class does not hide the inherited one that applies:
+        /// the rule is accepted and requests the inherited policy.
+        /// </summary>
+        [Fact]
+        public void ApprovalAction_FindsTheInheritedPolicyBesideOneOfAnotherClass()
+        {
+            // arrange
+            const string database = nameof(ApprovalAction_FindsTheInheritedPolicyBesideOneOfAnotherClass);
+            Seed(database);
+
+            var workspaceId = Guid.NewGuid();
+            var changeId = Guid.NewGuid();
+            var otherId = Guid.NewGuid();
+            var foreignId = Guid.NewGuid();
+            var objectId = Guid.NewGuid();
+
+            using (var db = AutomationHubFixture.CreateDbContext(database))
+            {
+                // a private workspace is no base
+                db.Workspaces.Single(x => x.Id == WorkspaceId).AccessModifier = WorkspaceAccessModifier.Public;
+                db.Workspaces.Add(new Workspace { Id = workspaceId, Key = "SUB", Name = "Derived", InheritedId = WorkspaceId });
+                db.Classes.AddRange
+                (
+                    new Class { Id = changeId, Name = "Derived change", WorkspaceId = workspaceId, InheritedId = ClassId },
+                    new Class { Id = otherId, Name = "Release", WorkspaceId = workspaceId },
+                    new Class { Id = foreignId, Name = "Risk", WorkspaceId = workspaceId }
+                );
+                db.Objects.Add(new ObjectEntity(objectId) { Key = "SUB-1", Summary = "Inherited", WorkspaceId = workspaceId, ClassId = changeId });
+                db.SaveChanges();
+            }
+
+            var inherited = Policy("Manager: any manager", x => { x.Name = "Check"; x.AccessModifier = WorkspaceAccessModifier.Public; });
+            Policy("Manager: any manager", x => { x.Name = "Check"; x.WorkspaceId = workspaceId; x.ClassId = otherId; });
+
+            AutomationRule Rule(Guid classId) => new()
+            {
+                Name = "request",
+                WorkspaceId = workspaceId,
+                ClassIds = [classId],
+                Trigger = AutomationTriggerManager.ObjectCreated,
+                Actions = "approval Check"
+            };
+
+            // act
+            var applying = AutomationHub.AutomationManager.Validate(Rule(changeId));
+            var foreign = AutomationHub.AutomationManager.Validate(Rule(foreignId));
+            new ApprovalAction().Execute(new AutomationActionContext { Object = CoreHub.ObjectManager.GetObject(objectId), Rule = Rule(changeId), ActorId = RequesterId }, "Check");
+
+            // validation
+            Assert.Empty(applying);
+            Assert.Contains(foreign, x => x.Contains("another class", StringComparison.Ordinal));
+            Assert.Equal(inherited.Id, Assert.Single(CoreHub.ApprovalManager.GetApprovals(objectId)).PolicyId);
+        }
     }
 }

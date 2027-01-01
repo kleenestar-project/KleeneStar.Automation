@@ -18,6 +18,7 @@ namespace KleeneStar.Automation
         private static AutomationManager _automationManager;
         private static AutomationTriggerManager _automationTriggerManager;
         private static AutomationActionManager _automationActionManager;
+        private static AutomationCollectionManager _automationCollectionManager;
 
         /// <summary>
         /// Gets or sets the component hub the plugin was handed; the core's is used while none is set.
@@ -38,5 +39,10 @@ namespace KleeneStar.Automation
         /// Gets the actions a rule can perform, collected from the plugins.
         /// </summary>
         public static IAutomationActionManager AutomationActionManager => _automationActionManager ??= (ComponentHub ?? CoreHub.ComponentHub)?.GetComponentManager<AutomationActionManager>();
+
+        /// <summary>
+        /// Gets the collections a <c>for each</c> of a flow can run over, collected from the plugins.
+        /// </summary>
+        public static IAutomationCollectionManager AutomationCollectionManager => _automationCollectionManager ??= (ComponentHub ?? CoreHub.ComponentHub)?.GetComponentManager<AutomationCollectionManager>();
     }
 }

@@ -39,10 +39,16 @@ namespace KleeneStar.Automation.WebManager
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the registered actions, ordered by key.
+        /// </summary>
         public IReadOnlyList<IAutomationAction> All => [.. _catalog.Items.OrderBy(x => x.Key, StringComparer.Ordinal)];
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Returns an action.
+        /// </summary>
+        /// <param name="key">The key.</param>
+        /// <returns>The action, or <see langword="null"/> for an unknown key.</returns>
         public IAutomationAction Get(string key)
         {
             return _catalog.Find(key);
@@ -54,7 +60,10 @@ namespace KleeneStar.Automation.WebManager
         /// </summary>
         public long Version => _catalog.Version;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Registers an action that is no type of a plugin; one registered under an existing key replaces it.
+        /// </summary>
+        /// <param name="item">The action.</param>
         public void Register(IAutomationAction item)
         {
             _catalog.Register(item);

@@ -39,5 +39,15 @@ namespace KleeneStar.Automation.WebAutomation
         /// Gets the identity that caused the event, or <see cref="Guid.Empty"/> for the system.
         /// </summary>
         public Guid ActorId { get; init; }
+
+        /// <summary>
+        /// Gets what the event carries for the flow, or <see langword="null"/>: <c>changes</c>
+        /// (per field <c>field</c>, <c>from</c>, <c>to</c>), <c>transition</c> (<c>from</c>,
+        /// <c>to</c>), <c>comment</c> (<c>text</c>, <c>internal</c>, <c>author</c>),
+        /// <c>approval</c>, or whatever an integration hands on. The flow reads it as
+        /// <c>changes</c>, <c>transition</c>, … and the whole as <c>data</c>; it is kept with
+        /// the job, so a retry sees the event as it was.
+        /// </summary>
+        public System.Text.Json.Nodes.JsonObject Data { get; init; }
     }
 }

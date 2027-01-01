@@ -2,6 +2,9 @@ using KleeneStar.Core.WebRestApi;
 using WebExpress.WebCore.WebAttribute;
 using WebExpress.WebCore.WebMessage;
 using WebExpress.WebCore.WebRestApi;
+using KleeneStar.Core;
+using KleeneStar.Core.WebParameter;
+using WebExpress.WebCore.WebUri;
 
 namespace KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_
 {
@@ -22,10 +25,21 @@ namespace KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_
         }
 
         /// <summary>
-        /// Handles <c>POST</c>: removes the rule the body names.
+        /// Handles <c>GET</c>: answers the load of the delete page's form, which opens on no record.
         /// </summary>
         /// <param name="request">The request.</param>
-        /// <returns><c>204</c>, or <c>404</c> for a rule of no workspace the route names.</returns>
+        /// <returns>An empty form record, or the refusal of who may not administer the workspace.</returns>
+        [Method(RequestMethod.GET)]
+        public IResponse Retrieve(IRequest request)
+        {
+            return JsonApi.Authorize(request, out _) ?? JsonApi.EmptyForm();
+        }
+
+        /// <summary>
+        /// Handles <c>POST</c>: removes the rule the body names.
+        /// </summary>
+        /// <param name="request">The request carrying the rule's id.</param>
+        /// <returns>The removed rule's id and the overview the delete page follows.</returns>
         [Method(RequestMethod.POST)]
         public IResponse Remove(IRequest request)
         {
@@ -46,7 +60,7 @@ namespace KleeneStar.Automation.WWW.Api._1_.Automation._workspacekey_
 
             AutomationHub.AutomationManager.RemoveRule(rule.Id);
 
-            return new ResponseNoContent();
+            return JsonApi.Json(new { id = rule.Id, uri = CoreHub.GetUri<global::KleeneStar.Automation.WWW.Automation._workspacekey_.Index>()?.BindParameters(request.GetParameter<WorkspaceKeyParameter>())?.ToString() });
         }
     }
 }

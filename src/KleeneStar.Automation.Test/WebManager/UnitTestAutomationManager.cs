@@ -49,7 +49,7 @@ namespace KleeneStar.Automation.Test.WebManager
         /// Creates an object directly, without raising an event.
         /// </summary>
         /// <param name="database">The database.</param>
-        /// <param name="classId">The class.</param>
+        /// <param name="classIds">The class.</param>
         /// <param name="summary">The summary.</param>
         /// <returns>The object id.</returns>
         private static Guid Object(string database, Guid classId, string summary)
@@ -71,7 +71,7 @@ namespace KleeneStar.Automation.Test.WebManager
         /// <param name="actions">The script.</param>
         /// <param name="condition">The WQL condition, or <see langword="null"/>.</param>
         /// <param name="parameter">The trigger parameter, or <see langword="null"/>.</param>
-        /// <param name="classId">The class, or <see langword="null"/>.</param>
+        /// <param name="classIds">The class, or <see langword="null"/>.</param>
         /// <returns>The rule.</returns>
         private static AutomationRule Rule(string trigger, string actions, string condition = null, string parameter = null, Guid? classId = null)
         {
@@ -79,7 +79,7 @@ namespace KleeneStar.Automation.Test.WebManager
             {
                 Name = "rule " + Guid.NewGuid().ToString("N")[..6],
                 WorkspaceId = WorkspaceId,
-                ClassId = classId,
+                ClassIds = classId is Guid narrowed ? [narrowed] : [],
                 Trigger = trigger,
                 TriggerParameter = parameter,
                 Condition = condition,
@@ -101,6 +101,102 @@ namespace KleeneStar.Automation.Test.WebManager
         private static IReadOnlyList<AutomationJob> JobsOf(AutomationRule rule)
         {
             return ModelHub.GetAutomationJobs([rule.Id], null, 100);
+        }
+
+        /// <summary>
+        /// The collection of the linked objects counts active and confirmed relations, as every
+        /// other reader of the relations does, and leaves obsolete ones out.
+        /// </summary>
+        /// <param name="status">The status of the relation.</param>
+        /// <param name="expected">The number of linked objects.</param>
+        [Theory]
+        [InlineData(WebExpress.WebApp.WebRelation.RelationStatus.Active, 1)]
+        [InlineData(WebExpress.WebApp.WebRelation.RelationStatus.Confirmed, 1)]
+        [InlineData(WebExpress.WebApp.WebRelation.RelationStatus.Obsolete, 0)]
+        public void Linked_LeavesOutObsoleteRelations(WebExpress.WebApp.WebRelation.RelationStatus status, int expected)
+        {
+            // arrange
+            var database = nameof(Linked_LeavesOutObsoleteRelations) + status;
+            Seed(database);
+
+            var objectId = Object(database, ClassId, "Mail server down");
+            var causeId = Object(database, OtherClassId, "The cause");
+            CoreHub.ObjectRelationManager.Add(new ObjectRelation(Guid.NewGuid()) { SourceObjectId = causeId, TargetObjectId = objectId, TypeKey = "blocks", Status = status });
+
+            var context = new KleeneStar.Automation.WebAutomation.AutomationCollectionContext { Target = CoreHub.ObjectManager.GetObject(objectId), WorkspaceId = WorkspaceId, Limit = 10 };
+
+            // act
+            var linked = new KleeneStar.Automation.WebAutomation.Collections.LinkedCollection().Items(context, "");
+
+            // validation
+            Assert.Equal(expected, linked.Count());
+        }
+
+        /// <summary>
+        /// A condition that asks for ids - the relations of an object, a field - is answered anew
+        /// for every event, not with what held when the rule was first tested.
+        /// </summary>
+        /// <param name="condition">The condition, false until the object is linked and its field written.</param>
+        [Theory]
+        [InlineData("hasLink()")]
+        [InlineData("Summary ~ \"mail\" and hasLink()")]
+        [InlineData("linkedWith(Summary ~ \"cause\")")]
+        public void Raise_AsksRelationsAnew(string condition)
+        {
+            // arrange
+            var database = nameof(Raise_AsksRelationsAnew) + condition;
+            Seed(database);
+
+            var objectId = Object(database, ClassId, "Mail server down");
+            var causeId = Object(database, OtherClassId, "The cause");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "assign agent", condition: condition);
+            AutomationEvent happened(int occurrence) => new() { Trigger = AutomationTriggerManager.ObjectCreated, ObjectId = objectId, Occurrence = $"commit:{occurrence}" };
+            var relation = new ObjectRelation(Guid.NewGuid()) { SourceObjectId = causeId, TargetObjectId = objectId, TypeKey = "blocks" };
+
+            // act
+            var unlinked = AutomationHub.AutomationManager.Raise(happened(1));
+            CoreHub.ObjectRelationManager.Add(relation);
+            var linked = AutomationHub.AutomationManager.Raise(happened(2));
+            CoreHub.ObjectRelationManager.Remove(relation);
+            var unlinkedAgain = AutomationHub.AutomationManager.Raise(happened(3));
+
+            // validation
+            Assert.Equal(0, unlinked);
+            Assert.Equal(1, linked);
+            Assert.Equal(0, unlinkedAgain);
+            Assert.Single(JobsOf(rule));
+        }
+
+        /// <summary>
+        /// A condition that was valid when the rule was saved and no longer compiles, because the
+        /// relation type it names was removed, matches nothing rather than everything.
+        /// </summary>
+        /// <param name="condition">The condition, naming the type that is removed.</param>
+        /// <param name="before">The jobs queued while the type exists.</param>
+        [Theory]
+        [InlineData("hasLink(\"temporal\")", 0)]
+        [InlineData("not hasLink(\"temporal\")", 1)]
+        [InlineData("Summary ~ \"printer\" and hasLink(\"temporal\")", 0)]
+        public void Raise_BrokenConditionMatchesNothing(string condition, int before)
+        {
+            // arrange
+            var database = nameof(Raise_BrokenConditionMatchesNothing) + condition;
+            Seed(database);
+
+            ModelHub.Store(new ObjectRelationType { Id = Guid.NewGuid(), Key = "temporal", Label = "temporal", InverseLabel = "temporal" });
+
+            var objectId = Object(database, ClassId, "Mail server down");
+            Rule(AutomationTriggerManager.ObjectCreated, "assign agent", condition: condition);
+            AutomationEvent happened(int occurrence) => new() { Trigger = AutomationTriggerManager.ObjectCreated, ObjectId = objectId, Occurrence = $"commit:{occurrence}" };
+
+            // act
+            var valid = AutomationHub.AutomationManager.Raise(happened(1));
+            ModelHub.RemoveObjectRelationType("temporal");
+            var broken = AutomationHub.AutomationManager.Raise(happened(2));
+
+            // validation
+            Assert.Equal(before, valid);
+            Assert.Equal(0, broken);
         }
 
         /// <summary>
@@ -177,6 +273,34 @@ namespace KleeneStar.Automation.Test.WebManager
             Assert.Equal(expected, job.State);
             Assert.Equal(expected == AutomationJobState.Succeeded ? 1 : 0, job.CompletedActions);
             Assert.Equal(expected == AutomationJobState.Succeeded ? AgentId : (Guid?)null, CoreHub.ObjectManager.GetObject(objectId).AssigneeId);
+        }
+
+        /// <summary>
+        /// Checks that a job queued before the workspace was archived changes nothing any more.
+        /// </summary>
+        [Fact]
+        public void ProcessDue_InAnArchivedWorkspace_ChangesNothing()
+        {
+            // arrange
+            var database = nameof(ProcessDue_InAnArchivedWorkspace_ChangesNothing);
+            Seed(database);
+            var objectId = Object(database, ClassId, "Outage");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "assign agent");
+            var manager = AutomationHub.AutomationManager;
+            manager.Raise(new AutomationEvent { Trigger = rule.Trigger, ObjectId = objectId, Occurrence = "commit:archive" });
+
+            using (var db = AutomationHubFixture.CreateDbContext(database))
+            {
+                db.Workspaces.Single(x => x.Id == WorkspaceId).State = WorkspaceState.Archived;
+                db.SaveChanges();
+            }
+
+            // act
+            manager.ProcessDue();
+
+            // validation
+            Assert.Equal(AutomationJobState.Skipped, Assert.Single(JobsOf(rule)).State);
+            Assert.Null(CoreHub.ObjectManager.GetObject(objectId).AssigneeId);
         }
 
         /// <summary>
@@ -368,6 +492,55 @@ namespace KleeneStar.Automation.Test.WebManager
         }
 
         /// <summary>
+        /// A rule on any trigger is started by hand for the objects of its class its condition
+        /// holds for; the same run queues nothing twice, another run does.
+        /// </summary>
+        [Fact]
+        public void Start_QueuesTheMatchingObjectsOncePerRun()
+        {
+            var database = nameof(Start_QueuesTheMatchingObjectsOncePerRun);
+            Seed(database);
+
+            var match = Object(database, ClassId, "Start me");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "archive", condition: "Summary ~ \"Start\"");
+            var run = Guid.NewGuid();
+            var started = 0;
+
+            AutomationHub.AutomationManager.RuleStarted += (_, _) => started++;
+
+            Assert.Equal(1, AutomationHub.AutomationManager.CountStart(rule.Id, WorkspaceId));
+            Assert.Equal(1, AutomationHub.AutomationManager.Start(rule.Id, WorkspaceId, run, Guid.NewGuid()));
+            Assert.Equal(0, AutomationHub.AutomationManager.Start(rule.Id, WorkspaceId, run, Guid.NewGuid()));
+            Assert.Equal(1, AutomationHub.AutomationManager.Start(rule.Id, WorkspaceId, Guid.NewGuid(), Guid.NewGuid()));
+
+            Assert.Equal(2, started);
+            Assert.All(JobsOf(rule), x => Assert.Equal(match, x.ObjectId));
+            Assert.Equal(2, JobsOf(rule).Count);
+        }
+
+        /// <summary>
+        /// A disabled rule is not started, nor is a rule from a workspace it does not act in.
+        /// </summary>
+        [Fact]
+        public void Start_RefusesADisabledRuleAndAForeignWorkspace()
+        {
+            var database = nameof(Start_RefusesADisabledRuleAndAForeignWorkspace);
+            Seed(database);
+            Object(database, ClassId, "Any");
+
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "archive");
+
+            Assert.Equal(0, AutomationHub.AutomationManager.CountStart(rule.Id, Guid.NewGuid()));
+            Assert.Equal(0, AutomationHub.AutomationManager.Start(rule.Id, Guid.NewGuid(), Guid.NewGuid(), Guid.Empty));
+
+            rule.State = AutomationRuleState.Disabled;
+            AutomationHub.AutomationManager.UpdateRule(rule);
+
+            Assert.Equal(0, AutomationHub.AutomationManager.Start(rule.Id, WorkspaceId, Guid.NewGuid(), Guid.Empty));
+            Assert.Empty(JobsOf(rule));
+        }
+
+        /// <summary>
         /// A rule is validated in full before it is stored: an unknown action, a wrong argument,
         /// a broken condition and a schedule without interval are refused with their lines.
         /// </summary>
@@ -380,7 +553,7 @@ namespace KleeneStar.Automation.Test.WebManager
             {
                 Name = "broken",
                 WorkspaceId = WorkspaceId,
-                ClassId = ClassId,
+                ClassIds = [ClassId],
                 Trigger = AutomationTriggerManager.Schedule,
                 Condition = "Summary ~~ ",
                 Actions = "teleport now\nset Missing=1\nassign nobody-known"

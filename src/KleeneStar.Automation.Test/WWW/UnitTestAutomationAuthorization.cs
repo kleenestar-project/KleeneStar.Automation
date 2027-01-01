@@ -144,9 +144,14 @@ namespace KleeneStar.Automation.Test.WWW
         private static IEnumerable<(string Name, Action<IRenderContext> Process)> Pages()
         {
             yield return ("overview", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Index().Process(context, null));
-            yield return ("rule", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Rule().Process(context, null));
-            yield return ("delete", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Delete().Process(context, null));
-            yield return ("retry", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Retry().Process(context, null));
+            yield return ("add", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Add().Process(context, null));
+            yield return ("jobs", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Jobs.Index().Process(context, null));
+            yield return ("rule", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Rules._ruleid_.Index().Process(context, null));
+            yield return ("edit", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Rules._ruleid_.Edit().Process(context, null));
+            yield return ("favorite", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Rules._ruleid_.Favorite().Process(context, null));
+            yield return ("override", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Rules._ruleid_.Override().Process(context, null));
+            yield return ("delete", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Rules._ruleid_.Delete().Process(context, null));
+            yield return ("retry", context => new global::KleeneStar.Automation.WWW.Automation._workspacekey_.Jobs._jobid_.Retry().Process(context, null));
         }
 
         /// <summary>

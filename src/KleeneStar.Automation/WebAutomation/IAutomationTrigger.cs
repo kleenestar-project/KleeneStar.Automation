@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using WebExpress.WebCore.WebIcon;
 
 namespace KleeneStar.Automation.WebAutomation
 {
@@ -30,5 +31,11 @@ namespace KleeneStar.Automation.WebAutomation
         /// raised by an event.
         /// </summary>
         bool Scheduled => false;
+
+        /// <summary>
+        /// Gets the icon the rule editor shows the trigger with, or <see langword="null"/> for the
+        /// general one; a trigger of a plugin need not care about its looks to be offered.
+        /// </summary>
+        IIcon Icon => null;
     }
 }

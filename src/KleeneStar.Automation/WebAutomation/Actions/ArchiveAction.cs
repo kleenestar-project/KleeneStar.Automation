@@ -3,6 +3,7 @@ using KleeneStar.Core;
 using KleeneStar.Model.Entities;
 using System.Globalization;
 using System;
+using WebExpress.WebUI.WebIcon;
 
 namespace KleeneStar.Automation.WebAutomation.Actions
 {
@@ -18,13 +19,50 @@ namespace KleeneStar.Automation.WebAutomation.Actions
     /// </remarks>
     public sealed class ArchiveAction : IAutomationAction
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the key a script line starts with.
+        /// </summary>
         public string Key => "archive";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the i18n key of the line's syntax, shown as help beside the script.
+        /// </summary>
         public string Syntax => "kleenestar.automation:automation.action.archive";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets how the action presents itself in the graphical rule editor.
+        /// </summary>
+        public AutomationActionForm Form => _form.Value;
+
+        /// <summary>
+        /// The form, built once: it holds no state of a request.
+        /// </summary>
+        private static readonly Lazy<AutomationActionForm> _form = new(() =>
+        {
+            var (compose, decompose) = AutomationActionForm.Pattern("{days}");
+            return new AutomationActionForm
+            {
+                Label = "kleenestar.automation:automation.action.archive.label",
+                Description = "kleenestar.automation:automation.action.archive.description",
+                Summary = "kleenestar.automation:automation.action.archive.summary",
+                Category = AutomationActionCategories.Object,
+                Icon = new IconBoxArchive(),
+                Parameters =
+                [
+                    new AutomationActionParameter { Name = "days", Label = "kleenestar.automation:automation.action.archive.days", Kind = AutomationParameterKind.Number, Help = "kleenestar.automation:automation.action.archive.days.help" }
+                ],
+                Compose = compose,
+                Decompose = decompose
+            };
+        });
+
+        /// <summary>
+        /// Validates an argument against the class the rule is narrowed to.
+        /// </summary>
+        /// <param name="argument">The argument.</param>
+        /// <param name="class">The class, or <see langword="null"/> when the rule applies to every
+        /// class of its workspace.</param>
+        /// <returns><see langword="null"/> when the argument is valid, else what is wrong with it.</returns>
         public string Validate(string argument, Class @class)
         {
             return string.IsNullOrWhiteSpace(argument) || (int.TryParse(argument.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var days) && days >= 0)
@@ -32,7 +70,11 @@ namespace KleeneStar.Automation.WebAutomation.Actions
                 : "give the days as a whole number, or nothing to archive at once.";
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Performs the action.
+        /// </summary>
+        /// <param name="context">What the action works on.</param>
+        /// <param name="argument">The argument.</param>
         public void Execute(AutomationActionContext context, string argument)
         {
             var @object = context.Object;
