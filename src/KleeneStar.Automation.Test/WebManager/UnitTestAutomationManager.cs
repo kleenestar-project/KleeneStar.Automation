@@ -371,6 +371,41 @@ namespace KleeneStar.Automation.Test.WebManager
         }
 
         /// <summary>
+        /// The action <c>set</c> does not write a value another object has in a unique field; the
+        /// job says which field it was, and the object keeps its own.
+        /// </summary>
+        [Fact]
+        public void Set_RefusesATakenUniqueValue()
+        {
+            const string database = nameof(Set_RefusesATakenUniqueValue);
+            Seed(database);
+
+            using (var db = AutomationHubFixture.CreateDbContext(database))
+            {
+                db.Fields.Single(x => x.Id == ImpactFieldId).Unique = true;
+                db.SaveChanges();
+            }
+
+            var first = Object(database, ClassId, "First");
+            var second = Object(database, ClassId, "Second");
+            var rule = Rule(AutomationTriggerManager.ObjectCreated, "set Impact=High");
+
+            AutomationHub.AutomationManager.Raise(new AutomationEvent { Trigger = AutomationTriggerManager.ObjectCreated, ObjectId = first, Occurrence = "commit:1" });
+            AutomationHub.AutomationManager.ProcessDue();
+            AutomationHub.AutomationManager.Raise(new AutomationEvent { Trigger = AutomationTriggerManager.ObjectCreated, ObjectId = second, Occurrence = "commit:2" });
+            AutomationHub.AutomationManager.ProcessDue();
+
+            Assert.Equal(AutomationJobState.Succeeded, Assert.Single(JobsOf(rule), x => x.ObjectId == first).State);
+
+            var refused = Assert.Single(JobsOf(rule), x => x.ObjectId == second);
+
+            Assert.NotEqual(AutomationJobState.Succeeded, refused.State);
+            Assert.Contains("'Impact' is already used", refused.LastError);
+            Assert.Equal("High", CoreHub.ValueManager.GetValue(first, ImpactFieldId)?.Data);
+            Assert.Null(CoreHub.ValueManager.GetValue(second, ImpactFieldId));
+        }
+
+        /// <summary>
         /// A failing job is retried with a growing delay, parked after the last attempt, and
         /// runs again once somebody retries it - after the actions it had already done.
         /// </summary>

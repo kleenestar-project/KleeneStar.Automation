@@ -26,6 +26,7 @@ namespace KleeneStar.Automation.WebAutomation.Actions
         /// <param name="context">The action context.</param>
         /// <param name="field">The field.</param>
         /// <param name="data">The value in its storage form.</param>
+        /// <exception cref="UniqueValueException">The field is unique and another object has the value.</exception>
         internal static void WriteValue(AutomationActionContext context, Field field, string data)
         {
             var existing = CoreHub.ValueManager.GetValue(context.Object.Id, field.Id);
@@ -36,6 +37,10 @@ namespace KleeneStar.Automation.WebAutomation.Actions
             {
                 return;
             }
+
+            using var held = ObjectWriteRules.HoldUnique([field]);
+
+            ObjectWriteRules.DemandFree(field, data, context.Object.Id);
 
             using var commit = CoreHub.CommitManager.BeginCommit(context.Object.Id, CommitType.Updated, context.ActorId);
 
